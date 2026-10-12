@@ -1,0 +1,416 @@
+package br.com.pixkeys.controller;
+
+import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyResponse;
+import br.com.pixkeys.entity.PixKey;
+import br.com.pixkeys.enums.PixKeyStatus;
+import br.com.pixkeys.enums.PixKeyType;
+import br.com.pixkeys.exception.BusinessException;
+import br.com.pixkeys.exception.DuplicatePixKeyException;
+import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
+import br.com.pixkeys.exception.PixKeyNotFoundException;
+import br.com.pixkeys.service.PixKeyService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.net.URI;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(PixKeyController.class)
+class PixKeyControllerTest {
+
+    private static final String BASE = "/api/v1/pix-keys";
+    private static final Instant CREATED_AT = Instant.parse("2026-10-12T10:00:00Z");
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private PixKeyService service;
+
+    private static PixKeyResponse activeResponse(UUID id, PixKeyType type, String value) {
+        return new PixKeyResponse(id, type, value, PixKeyStatus.ACTIVE, CREATED_AT, null);
+    }
+
+    @Nested
+    @DisplayName("POST /api/v1/pix-keys")
+    class Create {
+
+        @Test
+        @DisplayName("201 com Location e corpo; inactivatedAt é omitido quando nulo")
+        void createsKey() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+                    .thenReturn(activeResponse(id, PixKeyType.CPF, VALID_CPF));
+
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"CPF","keyValue":"52998224725"}"""))
+                    .andExpect(status().isCreated())
+                    .andExpect(header().string("Location", endsWith(BASE + "/" + id)))
+                    .andExpect(jsonPath("$.id").value(id.toString()))
+                    .andExpect(jsonPath("$.keyType").value("CPF"))
+                    .andExpect(jsonPath("$.keyValue").value(VALID_CPF))
+                    .andExpect(jsonPath("$.status").value("ACTIVE"))
+                    .andExpect(jsonPath("$.inactivatedAt").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("chave RANDOM sem keyValue é aceita")
+        void createsRandomKeyWithoutValue() throws Exception {
+            UUID id = UUID.randomUUID();
+            String generated = UUID.randomUUID().toString();
+            when(service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null)))
+                    .thenReturn(activeResponse(id, PixKeyType.RANDOM, generated));
+
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"RANDOM"}"""))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.keyValue").value(generated));
+        }
+
+        @Test
+        @DisplayName("400: CPF inválido devolve violations no campo keyValue e não chega ao Service")
+        void rejectsInvalidCpf() throws Exception {
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"CPF","keyValue":"11111111111"}"""))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.status").value(400))
+                    .andExpect(jsonPath("$.message").value("Dados inválidos"))
+                    .andExpect(jsonPath("$.path").value(BASE))
+                    .andExpect(jsonPath("$.violations[0].field").value("keyValue"))
+                    .andExpect(jsonPath("$.violations[0].message", containsString("CPF inválido")));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        @DisplayName("400: keyType ausente")
+        void rejectsMissingType() throws Exception {
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyValue":"52998224725"}"""))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.violations[0].field").value("keyType"));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        @DisplayName("400: JSON malformado")
+        void rejectsMalformedJson() throws Exception {
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{keyType: CPF"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Corpo da requisição ausente ou malformado"));
+        }
+
+        @Test
+        @DisplayName("400: corpo ausente")
+        void rejectsMissingBody() throws Exception {
+            mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Corpo da requisição ausente ou malformado"));
+        }
+
+        @Test
+        @DisplayName("400: enum inválido lista os valores aceitos")
+        void rejectsUnknownEnumValue() throws Exception {
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"FOO","keyValue":"x"}"""))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString("keyType")))
+                    .andExpect(jsonPath("$.message", containsString("EMAIL")));
+        }
+
+        @Test
+        @DisplayName("400: campo desconhecido (fail-on-unknown-properties)")
+        void rejectsUnknownProperty() throws Exception {
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"CPF","keyValue":"52998224725","admin":true}"""))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString("admin")));
+        }
+
+        @Test
+        @DisplayName("409: chave duplicada")
+        void duplicateKeyReturnsConflict() throws Exception {
+            when(service.create(any())).thenThrow(new DuplicatePixKeyException());
+
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"keyType":"CPF","keyValue":"52998224725"}"""))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.error").value("Conflict"))
+                    .andExpect(jsonPath("$.message", containsString("Já existe")));
+        }
+
+        @Test
+        @DisplayName("415: Content-Type não suportado")
+        void unsupportedMediaType() throws Exception {
+            mockMvc.perform(post(BASE).contentType(MediaType.TEXT_PLAIN).content("x"))
+                    .andExpect(status().isUnsupportedMediaType())
+                    .andExpect(jsonPath("$.message", containsString("application/json")));
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/v1/pix-keys")
+    class FindAll {
+
+        @Test
+        @DisplayName("200 com página no formato estável (content + page) e paginação padrão")
+        void listsWithDefaultPaging() throws Exception {
+            UUID id = UUID.randomUUID();
+            PixKeyResponse item = activeResponse(id, PixKeyType.CPF, VALID_CPF);
+            when(service.findAll(isNull(), any(Pageable.class)))
+                    .thenReturn(new PageImpl<>(List.of(item), PageRequest.of(0, 10), 1));
+
+            mockMvc.perform(get(BASE))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content[0].id").value(id.toString()))
+                    .andExpect(jsonPath("$.page.totalElements").value(1))
+                    .andExpect(jsonPath("$.page.number").value(0));
+
+            ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+            verify(service).findAll(isNull(), pageable.capture());
+            assertThat(pageable.getValue().getPageSize()).isEqualTo(10);
+            assertThat(pageable.getValue().getSort().getOrderFor("createdAt"))
+                    .extracting(Sort.Order::getDirection).isEqualTo(Sort.Direction.DESC);
+        }
+
+        @Test
+        @DisplayName("repassa o filtro de status")
+        void passesStatusFilter() throws Exception {
+            when(service.findAll(any(), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+
+            mockMvc.perform(get(BASE).param("status", "INACTIVE")).andExpect(status().isOk());
+
+            verify(service).findAll(any(PixKeyStatus.class), any(Pageable.class));
+            ArgumentCaptor<PixKeyStatus> status = ArgumentCaptor.forClass(PixKeyStatus.class);
+            verify(service).findAll(status.capture(), any(Pageable.class));
+            assertThat(status.getValue()).isEqualTo(PixKeyStatus.INACTIVE);
+        }
+
+        @Test
+        @DisplayName("400: status inválido")
+        void rejectsInvalidStatus() throws Exception {
+            mockMvc.perform(get(BASE).param("status", "XYZ"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString("'status'")));
+
+            verifyNoInteractions(service);
+        }
+    }
+
+    @Nested
+    @DisplayName("GET por id e por valor da chave")
+    class FindOne {
+
+        @Test
+        void findsById() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findById(id)).thenReturn(activeResponse(id, PixKeyType.CPF, VALID_CPF));
+
+            mockMvc.perform(get(BASE + "/{id}", id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.id").value(id.toString()));
+        }
+
+        @Test
+        @DisplayName("404: chave inexistente")
+        void notFoundById() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findById(id)).thenThrow(PixKeyNotFoundException.byId(id));
+
+            mockMvc.perform(get(BASE + "/{id}", id))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.status").value(404))
+                    .andExpect(jsonPath("$.message", containsString(id.toString())))
+                    .andExpect(jsonPath("$.path").value(BASE + "/" + id));
+        }
+
+        @Test
+        @DisplayName("400: UUID inválido no path")
+        void invalidUuid() throws Exception {
+            mockMvc.perform(get(BASE + "/nao-e-uuid"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString("'id'")));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        @DisplayName("by-key: telefone com '+' literal chega intacto ao Service")
+        void findsByKeyWithLiteralPlus() throws Exception {
+            String phone = "+5521987654321";
+            when(service.findByKeyValue(phone))
+                    .thenReturn(activeResponse(UUID.randomUUID(), PixKeyType.PHONE, phone));
+
+            mockMvc.perform(get(URI.create(BASE + "/by-key/" + phone)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.keyValue").value(phone));
+        }
+
+        @Test
+        @DisplayName("by-key: telefone com '%2B' codificado também chega como '+'")
+        void findsByKeyWithEncodedPlus() throws Exception {
+            String phone = "+5521987654321";
+            when(service.findByKeyValue(phone))
+                    .thenReturn(activeResponse(UUID.randomUUID(), PixKeyType.PHONE, phone));
+
+            mockMvc.perform(get(URI.create(BASE + "/by-key/%2B5521987654321")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.keyValue").value(phone));
+        }
+
+        @Test
+        @DisplayName("by-key: 404 sem vazar o valor pesquisado")
+        void notFoundByKey() throws Exception {
+            when(service.findByKeyValue(VALID_CPF)).thenThrow(PixKeyNotFoundException.byKeyValue());
+
+            mockMvc.perform(get(BASE + "/by-key/" + VALID_CPF))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString(VALID_CPF))));
+        }
+    }
+
+    @Nested
+    @DisplayName("PATCH /api/v1/pix-keys/{id}/inactivate")
+    class Inactivate {
+
+        @Test
+        void inactivates() throws Exception {
+            UUID id = UUID.randomUUID();
+            PixKeyResponse inactive = new PixKeyResponse(
+                    id, PixKeyType.CPF, VALID_CPF, PixKeyStatus.INACTIVE, CREATED_AT, CREATED_AT.plusSeconds(60));
+            when(service.inactivate(id)).thenReturn(inactive);
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("INACTIVE"))
+                    .andExpect(jsonPath("$.inactivatedAt").exists());
+        }
+
+        @Test
+        @DisplayName("409: já inativa")
+        void alreadyInactive() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.inactivate(id)).thenThrow(new PixKeyAlreadyInactiveException(id));
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.message", containsString("já está inativa")));
+        }
+
+        @Test
+        @DisplayName("404: inexistente")
+        void notFound() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.inactivate(id)).thenThrow(PixKeyNotFoundException.byId(id));
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
+                    .andExpect(status().isNotFound());
+        }
+
+        @Test
+        @DisplayName("409: conflito de concorrência otimista")
+        void optimisticLockConflict() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.inactivate(id)).thenThrow(new ObjectOptimisticLockingFailureException(PixKey.class, id));
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.message", containsString("alterada por outra requisição")));
+        }
+    }
+
+    @Nested
+    @DisplayName("erros transversais (GlobalExceptionHandler)")
+    class CrossCutting {
+
+        @Test
+        @DisplayName("500: erro inesperado devolve mensagem genérica, sem vazar detalhes")
+        void unexpectedErrorDoesNotLeakDetails() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findById(id)).thenThrow(new IllegalStateException("senha-do-banco=123"));
+
+            mockMvc.perform(get(BASE + "/{id}", id))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.message", containsString("Erro interno inesperado")))
+                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString("senha"))));
+        }
+
+        @Test
+        @DisplayName("422: BusinessException sem handler específico não vira 500")
+        void unmappedBusinessExceptionIsUnprocessable() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findById(id)).thenThrow(new BusinessException("regra nova violada") { });
+
+            mockMvc.perform(get(BASE + "/{id}", id))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(jsonPath("$.message").value("regra nova violada"));
+        }
+
+        @Test
+        @DisplayName("405: método não suportado sai no formato ApiError")
+        void methodNotAllowed() throws Exception {
+            mockMvc.perform(delete(BASE + "/{id}", UUID.randomUUID()))
+                    .andExpect(status().isMethodNotAllowed())
+                    .andExpect(jsonPath("$.status").value(405))
+                    .andExpect(jsonPath("$.message", containsString("Método HTTP")));
+        }
+
+        @Test
+        @DisplayName("404: rota inexistente sai no formato ApiError")
+        void unknownRoute() throws Exception {
+            mockMvc.perform(get("/api/v1/rota-inexistente"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.message").value("Recurso não encontrado"))
+                    .andExpect(jsonPath("$.timestamp").exists());
+        }
+    }
+}

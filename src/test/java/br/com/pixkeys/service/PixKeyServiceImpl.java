@@ -1,0 +1,277 @@
+package br.com.pixkeys.service;
+
+import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyResponse;
+import br.com.pixkeys.entity.PixKey;
+import br.com.pixkeys.enums.PixKeyStatus;
+import br.com.pixkeys.enums.PixKeyType;
+import br.com.pixkeys.exception.DuplicatePixKeyException;
+import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
+import br.com.pixkeys.exception.PixKeyNotFoundException;
+import br.com.pixkeys.mapper.PixKeyMapper;
+import br.com.pixkeys.repository.PixKeyRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
+import static br.com.pixkeys.support.PixKeyTestFactory.persistedKey;
+import static br.com.pixkeys.support.PixKeyTestFactory.simulatePersist;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class PixKeyServiceImplTest {
+
+    @Mock
+    private PixKeyRepository repository;
+
+    @Captor
+    private ArgumentCaptor<PixKey> keyCaptor;
+
+    private PixKeyServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        // Mapper real: é uma classe pura e barata, então mockar só esconderia bugs de integração.
+        service = new PixKeyServiceImpl(repository, new PixKeyMapper());
+    }
+
+    private void stubSaveAndFlushAssigningId() {
+        when(repository.saveAndFlush(any(PixKey.class)))
+                .thenAnswer(invocation -> simulatePersist(invocation.getArgument(0)));
+    }
+
+    @Nested
+    @DisplayName("create")
+    class Create {
+
+        @Test
+        @DisplayName("cria chave CPF ativa e devolve o DTO")
+        void createsCpfKey() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF));
+
+            assertThat(response.id()).isNotNull();
+            assertThat(response.keyType()).isEqualTo(PixKeyType.CPF);
+            assertThat(response.keyValue()).isEqualTo(VALID_CPF);
+            assertThat(response.status()).isEqualTo(PixKeyStatus.ACTIVE);
+            assertThat(response.createdAt()).isNotNull();
+            assertThat(response.inactivatedAt()).isNull();
+
+            verify(repository).saveAndFlush(keyCaptor.capture());
+            assertThat(keyCaptor.getValue().getKeyValue()).isEqualTo(VALID_CPF);
+        }
+
+        @Test
+        @DisplayName("normaliza o e-mail para minúsculas antes de checar duplicidade e salvar")
+        void normalizesEmail() {
+            when(repository.existsByKeyValue("ana@exemplo.com")).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.EMAIL, "Ana@Exemplo.COM"));
+
+            assertThat(response.keyValue()).isEqualTo("ana@exemplo.com");
+            verify(repository).saveAndFlush(keyCaptor.capture());
+            assertThat(keyCaptor.getValue().getKeyValue()).isEqualTo("ana@exemplo.com");
+        }
+
+        @Test
+        @DisplayName("RANDOM: o servidor gera um UUID válido")
+        void generatesUuidForRandomKey() {
+            when(repository.existsByKeyValue(anyString())).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null));
+
+            assertThat(response.keyType()).isEqualTo(PixKeyType.RANDOM);
+            assertThatCode(() -> UUID.fromString(response.keyValue())).doesNotThrowAnyException();
+            verify(repository).existsByKeyValue(response.keyValue());
+        }
+
+        @Test
+        @DisplayName("RANDOM: ignora qualquer valor enviado pelo cliente")
+        void ignoresClientValueForRandomKey() {
+            when(repository.existsByKeyValue(anyString())).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response =
+                    service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, "valor-do-cliente"));
+
+            assertThat(response.keyValue()).isNotEqualTo("valor-do-cliente");
+        }
+
+        @Test
+        @DisplayName("duplicada: lança exceção e não tenta gravar")
+        void rejectsDuplicate() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(true);
+
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+                    .isInstanceOf(DuplicatePixKeyException.class);
+
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("corrida: a constraint única do banco também vira DuplicatePixKeyException")
+        void translatesUniqueConstraintViolation() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            when(repository.saveAndFlush(any(PixKey.class)))
+                    .thenThrow(new DataIntegrityViolationException("uk_pix_keys_key_value"));
+
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+                    .isInstanceOf(DuplicatePixKeyException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("findAll")
+    class FindAll {
+
+        private final Pageable pageable = PageRequest.of(0, 10);
+
+        @Test
+        @DisplayName("sem filtro: consulta todas")
+        void withoutStatusFilter() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(repository.findAll(pageable)).thenReturn(new PageImpl<>(List.of(key), pageable, 1));
+
+            Page<PixKeyResponse> result = service.findAll(null, pageable);
+
+            assertThat(result.getTotalElements()).isEqualTo(1);
+            assertThat(result.getContent()).singleElement()
+                    .extracting(PixKeyResponse::id).isEqualTo(key.getId());
+            verify(repository, never()).findByStatus(any(), any());
+        }
+
+        @Test
+        @DisplayName("com filtro: consulta por status")
+        void withStatusFilter() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            key.inactivate();
+            when(repository.findByStatus(PixKeyStatus.INACTIVE, pageable))
+                    .thenReturn(new PageImpl<>(List.of(key), pageable, 1));
+
+            Page<PixKeyResponse> result = service.findAll(PixKeyStatus.INACTIVE, pageable);
+
+            assertThat(result.getContent()).singleElement()
+                    .extracting(PixKeyResponse::status).isEqualTo(PixKeyStatus.INACTIVE);
+            verify(repository, never()).findAll(any(Pageable.class));
+        }
+    }
+
+    @Nested
+    @DisplayName("findById")
+    class FindById {
+
+        @Test
+        void returnsKeyWhenFound() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            PixKeyResponse response = service.findById(key.getId());
+
+            assertThat(response.id()).isEqualTo(key.getId());
+            assertThat(response.keyValue()).isEqualTo(VALID_CPF);
+        }
+
+        @Test
+        void throwsWhenNotFound() {
+            UUID id = UUID.randomUUID();
+            when(repository.findById(id)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.findById(id))
+                    .isInstanceOf(PixKeyNotFoundException.class)
+                    .hasMessageContaining(id.toString());
+        }
+    }
+
+    @Nested
+    @DisplayName("findByKeyValue")
+    class FindByKeyValue {
+
+        @Test
+        @DisplayName("normaliza o valor da consulta (case-insensitive)")
+        void normalizesBeforeQuerying() {
+            PixKey key = persistedKey(PixKeyType.EMAIL, "ana@exemplo.com");
+            when(repository.findByKeyValue("ana@exemplo.com")).thenReturn(Optional.of(key));
+
+            PixKeyResponse response = service.findByKeyValue("  ANA@Exemplo.com ");
+
+            assertThat(response.id()).isEqualTo(key.getId());
+        }
+
+        @Test
+        @DisplayName("não encontrada: a mensagem não vaza o valor pesquisado")
+        void throwsWithoutLeakingValue() {
+            when(repository.findByKeyValue(VALID_CPF)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.findByKeyValue(VALID_CPF))
+                    .isInstanceOf(PixKeyNotFoundException.class)
+                    .message().doesNotContain(VALID_CPF);
+        }
+    }
+
+    @Nested
+    @DisplayName("inactivate")
+    class Inactivate {
+
+        @Test
+        @DisplayName("inativa chave ativa; a persistência acontece por dirty checking (sem save)")
+        void inactivatesActiveKey() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            PixKeyResponse response = service.inactivate(key.getId());
+
+            assertThat(response.status()).isEqualTo(PixKeyStatus.INACTIVE);
+            assertThat(response.inactivatedAt()).isNotNull();
+            assertThat(key.isActive()).isFalse();
+            verify(repository, never()).save(any());
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        void throwsWhenAlreadyInactive() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            key.inactivate();
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            assertThatThrownBy(() -> service.inactivate(key.getId()))
+                    .isInstanceOf(PixKeyAlreadyInactiveException.class)
+                    .hasMessageContaining(key.getId().toString());
+        }
+
+        @Test
+        void throwsWhenNotFound() {
+            UUID id = UUID.randomUUID();
+            when(repository.findById(id)).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.inactivate(id))
+                    .isInstanceOf(PixKeyNotFoundException.class);
+        }
+    }
+}
