@@ -14,7 +14,8 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: create-drop
+      # O schema é do Flyway (db/migration). O Hibernate só confere se as entidades batem com ele.
+      ddl-auto: validate
     open-in-view: false
     show-sql: false
     properties:
