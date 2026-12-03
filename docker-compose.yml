@@ -1,0 +1,41 @@
+# Ambiente local completo: docker compose up --build
+# As credenciais abaixo são só para a máquina local. Para trocá-las, crie um .env (ignorado pelo git)
+# com POSTGRES_USER e POSTGRES_PASSWORD.
+
+services:
+  db:
+    # Mesma imagem dos testes com Testcontainers (PostgresContainerConfig).
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pixdb
+      POSTGRES_USER: ${POSTGRES_USER:-pix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pix-local}
+    volumes:
+      - pix-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://db:5432/pixdb
+      DB_USERNAME: ${POSTGRES_USER:-pix}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-pix-local}
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 3s
+      start_period: 30s
+      retries: 5
+
+volumes:
+  pix-db-data:

@@ -36,5 +36,8 @@ build/
 ### VS Code ###
 .vscode/
 
+### Docker Compose (credenciais locais) ###
+.env
+
 ### Mac OS ###
 .DS_Store

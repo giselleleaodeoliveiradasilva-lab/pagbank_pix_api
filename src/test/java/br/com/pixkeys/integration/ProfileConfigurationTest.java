@@ -4,6 +4,8 @@ import br.com.pixkeys.support.PostgresContainerConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -132,6 +134,15 @@ class ProfileConfigurationTest {
             mockMvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
             mockMvc.perform(get("/swagger-ui.html")).andExpect(status().isNotFound());
             mockMvc.perform(get("/swagger-ui/index.html")).andExpect(status().isNotFound());
+        }
+
+        @Test
+        @DisplayName("o pacote da aplicação loga em INFO, sem DEBUG")
+        void applicationLogsAtInfo() {
+            Logger appLogger = LoggerFactory.getLogger("br.com.pixkeys");
+
+            assertThat(appLogger.isInfoEnabled()).isTrue();
+            assertThat(appLogger.isDebugEnabled()).isFalse();
         }
     }
 }

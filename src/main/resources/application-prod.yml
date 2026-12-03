@@ -21,3 +21,8 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+# O base liga DEBUG no pacote da aplicação para o desenvolvimento; em produção, só INFO.
+logging:
+  level:
+    br.com.pixkeys: INFO
