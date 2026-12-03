@@ -6,9 +6,12 @@ import br.com.pixkeys.enums.PixKeyType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.autoconfigure.orm.jpa.TestEntityManager;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -87,6 +90,18 @@ class PixKeyRepositoryTest {
 
             assertThatThrownBy(() -> repository.saveAndFlush(PixKey.create(PixKeyType.CPF, VALID_CPF)))
                     .isInstanceOf(DataIntegrityViolationException.class);
+        }
+
+        @Test
+        @ExtendWith(OutputCaptureExtension.class)
+        @DisplayName("violação da constraint única não grava o valor da chave no log")
+        void uniqueViolationDoesNotLogKeyValue(CapturedOutput output) {
+            repository.saveAndFlush(PixKey.create(PixKeyType.CPF, VALID_CPF));
+
+            assertThatThrownBy(() -> repository.saveAndFlush(PixKey.create(PixKeyType.CPF, VALID_CPF)))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+
+            assertThat(output.getAll()).doesNotContain(VALID_CPF);
         }
 
         @Test

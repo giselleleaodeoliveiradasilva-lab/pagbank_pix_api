@@ -68,3 +68,6 @@ logging:
     root: INFO
     br.com.pixkeys: DEBUG
     org.hibernate.SQL: WARN
+    # Repassa ao log a mensagem do banco, que na violação da constraint única traz o valor da chave
+    # (CPF, e-mail, telefone). A exceção continua subindo e é tratada no service e no GlobalExceptionHandler.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"
