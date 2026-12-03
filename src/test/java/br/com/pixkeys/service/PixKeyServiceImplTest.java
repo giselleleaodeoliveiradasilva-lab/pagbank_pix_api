@@ -100,6 +100,18 @@ class PixKeyServiceImplTest {
         }
 
         @Test
+        @DisplayName("remove espaços nas pontas antes de checar duplicidade e salvar")
+        void trimsValueBeforeSaving() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, "  " + VALID_CPF + " "));
+
+            assertThat(response.keyValue()).isEqualTo(VALID_CPF);
+            verify(repository).existsByKeyValue(VALID_CPF);
+        }
+
+        @Test
         @DisplayName("RANDOM: o servidor gera um UUID válido")
         void generatesUuidForRandomKey() {
             when(repository.existsByKeyValue(anyString())).thenReturn(false);

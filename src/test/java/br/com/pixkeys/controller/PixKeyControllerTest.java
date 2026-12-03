@@ -13,9 +13,15 @@ import br.com.pixkeys.service.PixKeyService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -34,6 +40,7 @@ import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
+import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
@@ -43,14 +50,17 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PixKeyController.class)
+@ExtendWith(OutputCaptureExtension.class)
 class PixKeyControllerTest {
 
     private static final String BASE = "/api/v1/pix-keys";
+    private static final String MASKED_BY_KEY_PATH = BASE + "/by-key/***";
     private static final Instant CREATED_AT = Instant.parse("2026-10-12T10:00:00Z");
 
     @Autowired
@@ -244,6 +254,19 @@ class PixKeyControllerTest {
 
             verifyNoInteractions(service);
         }
+
+        @ParameterizedTest(name = "size={0} chega ao Service como {1}")
+        @DisplayName("o limite de 100 vem da configuração do Boot, não de código no controller")
+        @CsvSource({"1000, 100", "101, 100", "100, 100", "1, 1"})
+        void capsPageSizeAt100(String requested, int expected) throws Exception {
+            when(service.findAll(any(), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+
+            mockMvc.perform(get(BASE).param("size", requested)).andExpect(status().isOk());
+
+            ArgumentCaptor<Pageable> pageable = ArgumentCaptor.forClass(Pageable.class);
+            verify(service).findAll(isNull(), pageable.capture());
+            assertThat(pageable.getValue().getPageSize()).isEqualTo(expected);
+        }
     }
 
     @Nested
@@ -411,6 +434,76 @@ class PixKeyControllerTest {
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.message").value("Recurso não encontrado"))
                     .andExpect(jsonPath("$.timestamp").exists());
+        }
+    }
+
+    @Nested
+    @DisplayName("dados pessoais: o valor da chave não vaza no log nem no corpo do erro")
+    class PersonalData {
+
+        @ParameterizedTest(name = "404 por valor ({0}): path mascarado na resposta e no log")
+        @ValueSource(strings = {VALID_CPF, "ana@exemplo.com", "+5521987654321"})
+        void notFoundByKeyMasksValue(String keyValue, CapturedOutput output) throws Exception {
+            when(service.findByKeyValue(keyValue)).thenThrow(PixKeyNotFoundException.byKeyValue());
+
+            mockMvc.perform(get(URI.create(BASE + "/by-key/" + keyValue)))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(content().string(not(containsString(keyValue))));
+
+            assertThat(output.getAll())
+                    .contains("path=" + MASKED_BY_KEY_PATH)
+                    .doesNotContain(keyValue);
+        }
+
+        @Test
+        @DisplayName("404 por valor com '+' codificado (%2B): nem a forma codificada aparece")
+        void notFoundByEncodedPhoneMasksValue(CapturedOutput output) throws Exception {
+            when(service.findByKeyValue("+5521987654321")).thenThrow(PixKeyNotFoundException.byKeyValue());
+
+            mockMvc.perform(get(URI.create(BASE + "/by-key/%2B5521987654321")))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(content().string(not(containsString("5521987654321"))));
+
+            assertThat(output.getAll()).doesNotContain("5521987654321");
+        }
+
+        @Test
+        @DisplayName("500 por valor: o log de erro e a resposta trazem o path mascarado")
+        void unexpectedErrorByKeyMasksValue(CapturedOutput output) throws Exception {
+            when(service.findByKeyValue(VALID_CPF)).thenThrow(new IllegalStateException("falha"));
+
+            mockMvc.perform(get(BASE + "/by-key/" + VALID_CPF))
+                    .andExpect(status().isInternalServerError())
+                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(content().string(not(containsString(VALID_CPF))));
+
+            assertThat(output.getAll())
+                    .contains("Unexpected error on " + MASKED_BY_KEY_PATH)
+                    .doesNotContain(VALID_CPF);
+        }
+
+        @Test
+        @DisplayName("rota inexistente abaixo de /by-key também é mascarada")
+        void unknownRouteUnderByKeyMasksValue(CapturedOutput output) throws Exception {
+            mockMvc.perform(get(BASE + "/by-key/ana@exemplo.com/extra"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(content().string(not(containsString("ana@exemplo.com"))));
+
+            assertThat(output.getAll()).doesNotContain("ana@exemplo.com");
+        }
+
+        @Test
+        @DisplayName("rotas sem dado pessoal mantêm o path original (o id não é mascarado)")
+        void pathWithIdIsNotMasked() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findById(id)).thenThrow(PixKeyNotFoundException.byId(id));
+
+            mockMvc.perform(get(BASE + "/{id}", id))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.path").value(BASE + "/" + id));
         }
     }
 }

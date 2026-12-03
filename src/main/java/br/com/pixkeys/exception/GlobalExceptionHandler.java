@@ -24,6 +24,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -35,6 +36,13 @@ import java.util.stream.Stream;
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /**
+     * Em /by-key/{keyValue} a URI carrega CPF, e-mail ou telefone. Tudo depois de /by-key/ é mascarado
+     * (inclusive rotas inexistentes abaixo dele), já que o path vai para o log e para o corpo do erro.
+     */
+    private static final Pattern KEY_VALUE_IN_PATH = Pattern.compile("(/by-key/).+");
+    private static final String MASKED_KEY_VALUE = "$1***";
 
     // ===== Regras de negócio =====
 
@@ -165,9 +173,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         };
     }
 
+    /** Único ponto de onde o handler lê o path: tanto o log quanto o ApiError recebem a versão mascarada. */
     private static String path(WebRequest request) {
         return (request instanceof ServletWebRequest servletRequest)
-                ? servletRequest.getRequest().getRequestURI()
+                ? KEY_VALUE_IN_PATH.matcher(servletRequest.getRequest().getRequestURI()).replaceFirst(MASKED_KEY_VALUE)
                 : null;
     }
 }

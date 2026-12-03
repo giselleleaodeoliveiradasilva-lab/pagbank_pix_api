@@ -16,7 +16,6 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Set;
-import java.util.UUID;
 
 import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -62,7 +61,7 @@ class PixKeyValidatorTest {
         }
 
         @Test
-        @DisplayName("espaços nas pontas são removidos pelo record antes da validação")
+        @DisplayName("espaços nas pontas são ignorados: valida o valor já normalizado")
         void trimsSurroundingSpaces() {
             assertThat(validate(PixKeyType.CPF, "  " + VALID_CPF + "  ")).isEmpty();
         }
@@ -75,6 +74,8 @@ class PixKeyValidatorTest {
 
         @ParameterizedTest
         @NullAndEmptySource
+        @ValueSource(strings = {"   ", "\t"})
+        @DisplayName("ausente, vazio ou só espaços: é obrigatório (e não 'CPF inválido')")
         void missingValueFails(String value) {
             assertSingleViolationOnKeyValue(validate(PixKeyType.CPF, value), "obrigatório");
         }
@@ -96,22 +97,43 @@ class PixKeyValidatorTest {
             assertSingleViolationOnKeyValue(validate(PixKeyType.EMAIL, value), "E-mail inválido");
         }
 
-        @Test
-        @DisplayName("limite de 77 caracteres: 77 passa, 78 falha")
-        void lengthBoundary() {
-            String domain = "@x.com"; // 6 caracteres
-            String at77 = "a".repeat(71) + domain;
-            String at78 = "a".repeat(72) + domain;
+        private static String emailWithLength(int length) {
+            String domain = "@x.com";
+            return "a".repeat(length - domain.length()) + domain;
+        }
 
-            assertThat(at77).hasSize(77);
-            assertThat(at78).hasSize(78);
-            assertThat(validate(PixKeyType.EMAIL, at77)).isEmpty();
-            assertSingleViolationOnKeyValue(validate(PixKeyType.EMAIL, at78), "E-mail inválido");
+        @ParameterizedTest(name = "{0} caracteres passa")
+        @DisplayName("limite de 77 caracteres: 76 e 77 passam")
+        @ValueSource(ints = {76, 77})
+        void lengthUpTo77Passes(int length) {
+            String email = emailWithLength(length);
+
+            assertThat(email).hasSize(length);
+            assertThat(validate(PixKeyType.EMAIL, email)).isEmpty();
         }
 
         @Test
-        void missingValueFails() {
-            assertSingleViolationOnKeyValue(validate(PixKeyType.EMAIL, null), "obrigatório");
+        @DisplayName("limite de 77 caracteres: 78 falha")
+        void length78Fails() {
+            String email = emailWithLength(78);
+
+            assertThat(email).hasSize(78);
+            assertSingleViolationOnKeyValue(validate(PixKeyType.EMAIL, email), "E-mail inválido");
+        }
+
+        @Test
+        @DisplayName("o limite vale depois da normalização: espaços nas pontas não contam")
+        void lengthIsCheckedAfterTrim() {
+            assertThat(validate(PixKeyType.EMAIL, "  " + emailWithLength(77).toUpperCase() + "  ")).isEmpty();
+            assertSingleViolationOnKeyValue(
+                    validate(PixKeyType.EMAIL, "  " + emailWithLength(78) + "  "), "E-mail inválido");
+        }
+
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = "   ")
+        void missingValueFails(String value) {
+            assertSingleViolationOnKeyValue(validate(PixKeyType.EMAIL, value), "obrigatório");
         }
     }
 
@@ -119,14 +141,16 @@ class PixKeyValidatorTest {
     @DisplayName("Telefone")
     class Phone {
 
-        @Test
-        void validPhonePasses() {
-            assertThat(validate(PixKeyType.PHONE, "+5521987654321")).isEmpty();
+        @ParameterizedTest
+        @ValueSource(strings = {"+5521987654321", "  +5511912345678 "})
+        void validPhonePasses(String value) {
+            assertThat(validate(PixKeyType.PHONE, value)).isEmpty();
         }
 
         @ParameterizedTest
         @ValueSource(strings = {
                 "5521987654321",    // sem o +
+                "+552133334444",    // telefone fixo (8 dígitos): PIX aceita só celular
                 "+5521887654321",   // celular não começa com 9
                 "+5502987654321",   // DDD com zero
                 "+552198765432",    // dígito faltando
@@ -137,9 +161,11 @@ class PixKeyValidatorTest {
             assertSingleViolationOnKeyValue(validate(PixKeyType.PHONE, value), "Telefone inválido");
         }
 
-        @Test
-        void missingValueFails() {
-            assertSingleViolationOnKeyValue(validate(PixKeyType.PHONE, null), "obrigatório");
+        @ParameterizedTest
+        @NullAndEmptySource
+        @ValueSource(strings = "   ")
+        void missingValueFails(String value) {
+            assertSingleViolationOnKeyValue(validate(PixKeyType.PHONE, value), "obrigatório");
         }
     }
 
@@ -154,10 +180,10 @@ class PixKeyValidatorTest {
             assertThat(validate(PixKeyType.RANDOM, value)).isEmpty();
         }
 
-        @Test
-        void clientProvidedValueFails() {
-            assertSingleViolationOnKeyValue(
-                    validate(PixKeyType.RANDOM, UUID.randomUUID().toString()), "gerada pelo servidor");
+        @ParameterizedTest
+        @ValueSource(strings = {"3f6c1c1e-6a52-4f0b-9e57-0d3b5d6f2a11", "  qualquer-valor  "})
+        void clientProvidedValueFails(String value) {
+            assertSingleViolationOnKeyValue(validate(PixKeyType.RANDOM, value), "gerada pelo servidor");
         }
     }
 

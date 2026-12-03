@@ -10,7 +10,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -65,16 +64,7 @@ public class PixKeyController {
             @Parameter(description = "Filtra por status (ACTIVE ou INACTIVE)")
             @RequestParam(required = false) PixKeyStatus status,
             @PageableDefault(sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-
-        // Garante que o tamanho máximo da página respeite o teto de 100 itens
-        int cappedSize = Math.min(pageable.getPageSize(), 100);
-        Pageable constrainedPageable = PageRequest.of(
-                pageable.getPageNumber(),
-                cappedSize,
-                pageable.getSort()
-        );
-
-        return service.findAll(status, constrainedPageable);
+        return service.findAll(status, pageable);
     }
 
     @GetMapping("/{id}")

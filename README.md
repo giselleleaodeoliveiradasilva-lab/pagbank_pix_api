@@ -43,7 +43,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 **Pré-requisitos:** JDK 21 e Maven 3.9+.
 
 ```bash
-git clone https://github.com/https://github.com/giselleleaodeoliveiradasilva-lab/pix-key-api.git
+git clone https://github.com/giselleleaodeoliveiradasilva-lab/pix-key-api.git
 cd pix-key-api
 mvn spring-boot:run
 ```

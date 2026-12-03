@@ -9,6 +9,7 @@ import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.mapper.PixKeyMapper;
 import br.com.pixkeys.repository.PixKeyRepository;
+import br.com.pixkeys.validation.KeyNormalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,7 +18,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -63,7 +63,7 @@ public class PixKeyServiceImpl implements PixKeyService {
 
     @Override
     public PixKeyResponse findByKeyValue(String keyValue) {
-        return repository.findByKeyValue(normalize(keyValue))
+        return repository.findByKeyValue(KeyNormalizer.normalize(keyValue))
                 .map(mapper::toResponse)
                 .orElseThrow(PixKeyNotFoundException::byKeyValue);
     }
@@ -92,17 +92,8 @@ public class PixKeyServiceImpl implements PixKeyService {
     /** RANDOM: o servidor gera o UUID. Demais tipos: valor do cliente, normalizado. */
     private String resolveKeyValue(CreatePixKeyRequest request) {
         return request.keyType().isValueProvidedByClient()
-                ? normalize(request.keyValue())
+                ? KeyNormalizer.normalize(request.keyValue())
                 : UUID.randomUUID().toString();
-    }
-
-    /**
-     * Normalização única para cadastro e consulta, garantindo uma só representação por chave.
-     * Segura para todos os tipos: dígitos (CPF), "+" e dígitos (telefone) e UUID não mudam
-     * com lowercase; só o e-mail é afetado.
-     */
-    private String normalize(String keyValue) {
-        return keyValue.trim().toLowerCase(Locale.ROOT);
     }
 
     /**

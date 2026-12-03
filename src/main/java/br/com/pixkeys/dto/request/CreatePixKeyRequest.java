@@ -16,9 +16,4 @@ public record CreatePixKeyRequest(
 
         String keyValue
 ) {
-
-    /** Normalização mínima: remove espaços nas pontas. */
-    public CreatePixKeyRequest {
-        keyValue = keyValue == null ? null : keyValue.trim();
-    }
 }

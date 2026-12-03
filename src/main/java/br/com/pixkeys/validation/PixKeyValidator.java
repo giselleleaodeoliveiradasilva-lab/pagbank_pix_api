@@ -34,7 +34,8 @@ public class PixKeyValidator implements ConstraintValidator<ValidPixKey, CreateP
     }
 
     private boolean validateRandom(CreatePixKeyRequest request, ConstraintValidatorContext context) {
-        if (request.keyValue() != null && !request.keyValue().isBlank()) {
+        String value = KeyNormalizer.normalize(request.keyValue());
+        if (value != null && !value.isEmpty()) {
             return reject(context, "Chave aleatória é gerada pelo servidor: não informe o valor");
         }
         return true;
@@ -44,8 +45,9 @@ public class PixKeyValidator implements ConstraintValidator<ValidPixKey, CreateP
                                   ConstraintValidatorContext context,
                                   Predicate<String> formatRule,
                                   String invalidFormatMessage) {
-        String value = request.keyValue();
-        if (value == null || value.isBlank()) {
+        // Valida o mesmo valor que será gravado: ex. o limite de 77 caracteres vale depois do trim.
+        String value = KeyNormalizer.normalize(request.keyValue());
+        if (value == null || value.isEmpty()) {
             return reject(context, "O valor da chave é obrigatório para o tipo " + request.keyType());
         }
         if (!formatRule.test(value)) {

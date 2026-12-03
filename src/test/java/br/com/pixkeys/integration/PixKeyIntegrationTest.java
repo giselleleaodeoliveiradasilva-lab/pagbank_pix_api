@@ -5,9 +5,12 @@ import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -16,6 +19,7 @@ import java.net.URI;
 import java.util.UUID;
 
 import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
@@ -188,11 +192,46 @@ class PixKeyIntegrationTest {
     @Test
     @DisplayName("limite de página: size acima do máximo é reduzido para 100")
     void sizeAboveLimitIsCapped() throws Exception {
-        // Se falhar com size=1000, a propriedade max-page-size não está sendo aplicada
-        // (ver "Ponto a observar" na entrega).
+        // Não há limite manual no controller: quem corta é o spring.data.web.pageable.max-page-size.
+        // Se voltar a dar 1000, algo (ex.: @EnableSpringDataWebSupport) desligou a autoconfiguração do Boot.
         mockMvc.perform(get(BASE).param("size", "1000"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.page.size").value(100));
+    }
+
+    @Test
+    @DisplayName("paginação padrão: sem parâmetros, página 0 com 10 itens no formato content + page")
+    void defaultPaging() throws Exception {
+        mockMvc.perform(get(BASE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isArray())
+                .andExpect(jsonPath("$.page.number").value(0))
+                .andExpect(jsonPath("$.page.size").value(10))
+                .andExpect(jsonPath("$.pageable").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("normalização ponta a ponta: espaços e maiúsculas somem no cadastro e na busca")
+    void keyValueIsNormalizedOnCreateAndSearch() throws Exception {
+        mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(cpfJson("  " + VALID_CPF + " ")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.keyValue").value(VALID_CPF));
+
+        mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"keyType\":\"EMAIL\",\"keyValue\":\"  Ana@Exemplo.COM \"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.keyValue").value("ana@exemplo.com"));
+
+        mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(cpfJson(VALID_CPF)))
+                .andExpect(status().isConflict());
+
+        mockMvc.perform(get(URI.create(BASE + "/by-key/%20" + VALID_CPF + "%20")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keyValue").value(VALID_CPF));
+
+        mockMvc.perform(get(URI.create(BASE + "/by-key/%20ANA@exemplo.com")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.keyValue").value("ana@exemplo.com"));
     }
 
     @Test
@@ -201,6 +240,36 @@ class PixKeyIntegrationTest {
         mockMvc.perform(get(BASE).param("sort", "naoExiste,asc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("naoExiste")));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    @DisplayName("dados pessoais: nenhum CPF, e-mail ou telefone aparece no log nem nos erros, ponta a ponta")
+    void keyValuesNeverAppearInLogsOrErrors(CapturedOutput output) throws Exception {
+        String email = "ana@exemplo.com";
+        String emailJson = "{\"keyType\":\"EMAIL\",\"keyValue\":\"" + email + "\"}";
+
+        createKey(emailJson);
+
+        mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(emailJson))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.path").value(BASE));
+
+        mockMvc.perform(get(BASE + "/by-key/" + email))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get(BASE + "/by-key/" + OTHER_CPF))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.path").value(BASE + "/by-key/***"))
+                .andExpect(jsonPath("$.message", not(containsString(OTHER_CPF))));
+
+        mockMvc.perform(get(URI.create(BASE + "/by-key/%2B5521987654321")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.path").value(BASE + "/by-key/***"));
+
+        assertThat(output.getAll())
+                .contains("path=" + BASE + "/by-key/***")
+                .doesNotContain(email, OTHER_CPF, "5521987654321");
     }
 
     @Test
