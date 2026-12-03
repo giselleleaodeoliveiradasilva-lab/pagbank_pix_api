@@ -14,7 +14,7 @@ import org.testcontainers.utility.DockerImageName;
 @TestConfiguration(proxyBeanMethods = false)
 public class PostgresContainerConfig {
 
-    private static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse("postgres:17-alpine");
+    public static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse("postgres:17-alpine");
 
     @Bean
     @ServiceConnection
