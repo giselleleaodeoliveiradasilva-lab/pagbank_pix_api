@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guia para o Claude Code (e para qualquer pessoa) trabalhar neste repositório. A especificação funcional completa está em `app.md`; este arquivo define **como** construir.
+Guia para o Claude Code (e para qualquer pessoa) trabalhar neste repositório. A especificação funcional e o contrato da API estão no `README.md` (com os tipos de erro em `docs/problems.md` e as decisões em `docs/adr/`); este arquivo define **como** construir.
 
 ---
 
@@ -31,7 +31,7 @@ Guia para o Claude Code (e para qualquer pessoa) trabalhar neste repositório. A
 
 ## 3. Melhorias para tornar o projeto mais atraente para empresas
 
-O escopo do `app.md` já é sólido. Estes itens são os que mais aparecem em vagas de backend Java e fintech, e mostram maturidade além do CRUD. Estão em ordem de custo-benefício:
+O escopo funcional do `README.md` já é sólido. Estes itens são os que mais aparecem em vagas de backend Java e fintech, e mostram maturidade além do CRUD. Estão em ordem de custo-benefício:
 
 ### Alto impacto, baixo custo
 1. **CI no GitHub Actions** com build, testes e cobertura, e badges no README (build passing, cobertura). É a primeira coisa que um recrutador técnico vê.
@@ -148,7 +148,7 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
 pix-key-api/
 ├── pom.xml
 ├── CLAUDE.md
-├── README.md                     (derivado de app.md)
+├── README.md                     (especificação funcional e contrato da API)
 ├── Dockerfile                    (fase 7)
 ├── docker-compose.yml            (fase 7)
 ├── .github/workflows/ci.yml      (fase 7)
@@ -305,7 +305,7 @@ docker compose up --build
 - Comentários só para explicar **por quê**, nunca o quê.
 
 ### Regras para o Claude
-- Leia `app.md` antes de mudar comportamento da API: ele é a fonte da verdade do contrato.
+- Leia o `README.md` (e o `docs/problems.md`, para erros) antes de mudar comportamento da API: ele é a fonte da verdade do contrato. Ao mudar o contrato, atualize-o no mesmo commit.
 - Trabalhe uma fase por vez, na ordem da seção 4, e rode `./mvnw verify` antes de considerar uma fase concluída.
 - Não adicione dependências fora da stack sem perguntar.
 - Não faça commit nem push sem pedido explícito.
