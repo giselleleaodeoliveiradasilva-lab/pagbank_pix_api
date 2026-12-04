@@ -2,10 +2,13 @@ package br.com.pixkeys.service;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
 import br.com.pixkeys.dto.response.PixKeyResponse;
+import br.com.pixkeys.entity.IdempotencyKey;
 import br.com.pixkeys.entity.PixKey;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.enums.PixKeyType;
 import br.com.pixkeys.exception.DuplicatePixKeyException;
+import br.com.pixkeys.exception.IdempotencyKeyInProgressException;
+import br.com.pixkeys.exception.IdempotencyKeyReusedException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.mapper.PixKeyMapper;
@@ -19,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -28,6 +32,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -39,8 +44,10 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,6 +55,11 @@ class PixKeyServiceImplTest {
 
     @Mock
     private PixKeyRepository repository;
+
+    @Mock
+
+    private IdempotencyService idempotency;
+
 
     @Captor
     private ArgumentCaptor<PixKey> keyCaptor;
@@ -60,7 +72,7 @@ class PixKeyServiceImplTest {
     void setUp() {
         // Mapper e métricas reais: são classes puras e baratas, então mockar só esconderia bugs de integração.
         meterRegistry = new SimpleMeterRegistry();
-        service = new PixKeyServiceImpl(repository, new PixKeyMapper(), new PixKeyMetrics(meterRegistry));
+        service = new PixKeyServiceImpl(repository, new PixKeyMapper(), new PixKeyMetrics(meterRegistry), idempotency);
     }
 
     private double counter(String name, PixKeyType type) {
@@ -77,7 +89,7 @@ class PixKeyServiceImplTest {
             when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
             stubSaveAndFlushAssigningId();
 
-            service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF));
+            service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null);
 
             assertThat(counter("pix.keys.registrations", PixKeyType.CPF)).isEqualTo(1.0);
             assertThat(counter("pix.keys.registrations", PixKeyType.EMAIL)).isZero();
@@ -88,7 +100,7 @@ class PixKeyServiceImplTest {
         void duplicateDoesNotIncrementCreatedCounter() {
             when(repository.existsByKeyValue(VALID_CPF)).thenReturn(true);
 
-            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
                     .isInstanceOf(DuplicatePixKeyException.class);
 
             assertThat(counter("pix.keys.registrations", PixKeyType.CPF)).isZero();
@@ -114,7 +126,7 @@ class PixKeyServiceImplTest {
             assertThat(meterRegistry.getMeters())
                     .allSatisfy(meter -> assertThat(meter.getId().getTags())
                             .extracting(tag -> tag.getKey())
-                            .containsOnly("type"));
+                            .isSubsetOf("type"));
         }
     }
 
@@ -133,7 +145,7 @@ class PixKeyServiceImplTest {
             when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
             stubSaveAndFlushAssigningId();
 
-            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF));
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null).key();
 
             assertThat(response.id()).isNotNull();
             assertThat(response.keyType()).isEqualTo(PixKeyType.CPF);
@@ -152,7 +164,8 @@ class PixKeyServiceImplTest {
             when(repository.existsByKeyValue("ana@exemplo.com")).thenReturn(false);
             stubSaveAndFlushAssigningId();
 
-            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.EMAIL, "Ana@Exemplo.COM"));
+            PixKeyResponse response =
+                    service.create(new CreatePixKeyRequest(PixKeyType.EMAIL, "Ana@Exemplo.COM"), null).key();
 
             assertThat(response.keyValue()).isEqualTo("ana@exemplo.com");
             verify(repository).saveAndFlush(keyCaptor.capture());
@@ -165,7 +178,8 @@ class PixKeyServiceImplTest {
             when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
             stubSaveAndFlushAssigningId();
 
-            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, "  " + VALID_CPF + " "));
+            PixKeyResponse response =
+                    service.create(new CreatePixKeyRequest(PixKeyType.CPF, "  " + VALID_CPF + " "), null).key();
 
             assertThat(response.keyValue()).isEqualTo(VALID_CPF);
             verify(repository).existsByKeyValue(VALID_CPF);
@@ -177,7 +191,7 @@ class PixKeyServiceImplTest {
             when(repository.existsByKeyValue(anyString())).thenReturn(false);
             stubSaveAndFlushAssigningId();
 
-            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null));
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null), null).key();
 
             assertThat(response.keyType()).isEqualTo(PixKeyType.RANDOM);
             assertThatCode(() -> UUID.fromString(response.keyValue())).doesNotThrowAnyException();
@@ -191,7 +205,7 @@ class PixKeyServiceImplTest {
             stubSaveAndFlushAssigningId();
 
             PixKeyResponse response =
-                    service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, "valor-do-cliente"));
+                    service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, "valor-do-cliente"), null).key();
 
             assertThat(response.keyValue()).isNotEqualTo("valor-do-cliente");
         }
@@ -201,7 +215,7 @@ class PixKeyServiceImplTest {
         void rejectsDuplicate() {
             when(repository.existsByKeyValue(VALID_CPF)).thenReturn(true);
 
-            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
                     .isInstanceOf(DuplicatePixKeyException.class);
 
             verify(repository, never()).saveAndFlush(any());
@@ -214,7 +228,7 @@ class PixKeyServiceImplTest {
             when(repository.saveAndFlush(any(PixKey.class)))
                     .thenThrow(new DataIntegrityViolationException("uk_pix_keys_key_value"));
 
-            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
                     .isInstanceOf(DuplicatePixKeyException.class);
         }
     }
@@ -344,6 +358,107 @@ class PixKeyServiceImplTest {
 
             assertThatThrownBy(() -> service.inactivate(id))
                     .isInstanceOf(PixKeyNotFoundException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("Idempotency-Key")
+    class Idempotency {
+
+        private final UUID idempotencyKey = UUID.randomUUID();
+
+        @Test
+        @DisplayName("chave nova: reserva a Idempotency-Key antes de gravar e a completa com o id da chave criada")
+        void newKeyReservesThenCompletes() {
+            IdempotencyKey reservation = IdempotencyKey.reserve(idempotencyKey, Instant.now());
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.empty());
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            when(idempotency.reserve(idempotencyKey)).thenReturn(reservation);
+            stubSaveAndFlushAssigningId();
+
+            CreatePixKeyResult result =
+                    service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), idempotencyKey);
+
+            assertThat(result.replayed()).isFalse();
+            assertThat(reservation.getPixKeyId()).isEqualTo(result.key().id());
+            InOrder order = inOrder(idempotency, repository);
+            order.verify(idempotency).reserve(idempotencyKey);
+            order.verify(repository).saveAndFlush(any(PixKey.class));
+        }
+
+        @Test
+        @DisplayName("reserva recusada (requisição concorrente): a chave PIX não é gravada")
+        void concurrentReservationStopsBeforeSaving() {
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.empty());
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            when(idempotency.reserve(idempotencyKey)).thenThrow(new IdempotencyKeyInProgressException());
+
+            assertThatThrownBy(() -> service.create(
+                    new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), idempotencyKey))
+                    .isInstanceOf(IdempotencyKeyInProgressException.class);
+
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("mesmo pedido de novo: devolve a chave original como replay, sem gravar nem contar como cadastro")
+        void samePayloadIsReplayed() {
+            PixKey original = persistedKey(PixKeyType.EMAIL, "ana@exemplo.com");
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.of(original.getId()));
+            when(repository.findById(original.getId())).thenReturn(Optional.of(original));
+
+            // Mesmo e-mail com outra caixa e espaços: depois de normalizado, é o mesmo pedido.
+            CreatePixKeyResult result =
+                    service.create(new CreatePixKeyRequest(PixKeyType.EMAIL, " Ana@Exemplo.COM "), idempotencyKey);
+
+            assertThat(result.replayed()).isTrue();
+            assertThat(result.key().id()).isEqualTo(original.getId());
+            verify(repository, never()).saveAndFlush(any());
+            verify(idempotency, never()).reserve(any());
+            assertThat(counter("pix.keys.registrations", PixKeyType.EMAIL)).isZero();
+            assertThat(meterRegistry.get("pix.keys.idempotent.replays").counter().count()).isEqualTo(1.0);
+        }
+
+        @Test
+        @DisplayName("RANDOM repetido: basta o tipo bater, porque o valor é gerado pelo servidor")
+        void randomReplayMatchesByType() {
+            PixKey original = persistedKey(PixKeyType.RANDOM, UUID.randomUUID().toString());
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.of(original.getId()));
+            when(repository.findById(original.getId())).thenReturn(Optional.of(original));
+
+            CreatePixKeyResult result =
+                    service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null), idempotencyKey);
+
+            assertThat(result.replayed()).isTrue();
+            assertThat(result.key().keyValue()).isEqualTo(original.getKeyValue());
+        }
+
+        @Test
+        @DisplayName("mesma Idempotency-Key com outro valor ou outro tipo: IdempotencyKeyReusedException")
+        void differentPayloadIsRejected() {
+            PixKey original = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.of(original.getId()));
+            when(repository.findById(original.getId())).thenReturn(Optional.of(original));
+
+            assertThatThrownBy(() -> service.create(
+                    new CreatePixKeyRequest(PixKeyType.CPF, "11144477735"), idempotencyKey))
+                    .isInstanceOf(IdempotencyKeyReusedException.class);
+            assertThatThrownBy(() -> service.create(
+                    new CreatePixKeyRequest(PixKeyType.RANDOM, null), idempotencyKey))
+                    .isInstanceOf(IdempotencyKeyReusedException.class);
+
+            verify(repository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("sem Idempotency-Key: o fluxo não consulta nem grava nada de idempotência")
+        void withoutKeyIdempotencyIsNotTouched() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null);
+
+            verifyNoInteractions(idempotency);
         }
     }
 }

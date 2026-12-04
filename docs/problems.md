@@ -69,6 +69,17 @@ métodos aceitos.
 **409 — Conflito de concorrência.** Outra requisição alterou a mesma chave ao mesmo tempo. Consulte a chave de
 novo e, se ainda fizer sentido, repita a operação.
 
+## idempotency-key-in-progress
+
+**409 — Idempotency-Key em processamento.** Outra requisição com a mesma `Idempotency-Key` estava sendo gravada
+ao mesmo tempo. Repita o pedido em instantes: se a outra requisição terminou, a resposta é o replay (`201` com
+`Idempotent-Replayed: true`).
+
+## idempotency-key-reused
+
+**422 — Idempotency-Key reutilizada.** A `Idempotency-Key` já foi usada, nas últimas 24 horas, para cadastrar uma
+chave com outro tipo ou outro valor. Gere uma nova `Idempotency-Key` para um novo cadastro.
+
 ## business-rule-violation
 
 **422 — Regra de negócio violada.** Uma regra de negócio sem tipo próprio foi violada. É uma rede de segurança:

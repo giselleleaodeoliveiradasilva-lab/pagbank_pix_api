@@ -70,6 +70,18 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.CONFLICT, ProblemType.PIX_KEY_ALREADY_INACTIVE, ex.getMessage(), request);
     }
 
+    @ExceptionHandler(IdempotencyKeyInProgressException.class)
+    public ResponseEntity<Object> handleIdempotencyInProgress(IdempotencyKeyInProgressException ex,
+                                                              WebRequest request) {
+        return problem(HttpStatus.CONFLICT, ProblemType.IDEMPOTENCY_KEY_IN_PROGRESS, ex.getMessage(), request);
+    }
+
+    /** 422, como recomenda o draft do IETF para Idempotency-Key reaproveitada com outro conteúdo. */
+    @ExceptionHandler(IdempotencyKeyReusedException.class)
+    public ResponseEntity<Object> handleIdempotencyReused(IdempotencyKeyReusedException ex, WebRequest request) {
+        return problem(HttpStatus.UNPROCESSABLE_ENTITY, ProblemType.IDEMPOTENCY_KEY_REUSED, ex.getMessage(), request);
+    }
+
     /** Rede de segurança: uma nova BusinessException nunca vira 500 por esquecimento. */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Object> handleBusiness(BusinessException ex, WebRequest request) {

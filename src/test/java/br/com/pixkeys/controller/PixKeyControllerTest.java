@@ -7,8 +7,11 @@ import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.enums.PixKeyType;
 import br.com.pixkeys.exception.BusinessException;
 import br.com.pixkeys.exception.DuplicatePixKeyException;
+import br.com.pixkeys.exception.IdempotencyKeyInProgressException;
+import br.com.pixkeys.exception.IdempotencyKeyReusedException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
+import br.com.pixkeys.service.CreatePixKeyResult;
 import br.com.pixkeys.service.PixKeyService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -30,6 +33,7 @@ import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.net.URI;
 import java.time.Instant;
@@ -75,6 +79,10 @@ class PixKeyControllerTest {
         return new PixKeyResponse(id, type, value, PixKeyStatus.ACTIVE, CREATED_AT, null);
     }
 
+    private static CreatePixKeyResult created(PixKeyResponse response) {
+        return new CreatePixKeyResult(response, false);
+    }
+
     @Nested
     @DisplayName("POST /api/v1/pix-keys")
     class Create {
@@ -83,8 +91,8 @@ class PixKeyControllerTest {
         @DisplayName("201 com Location e corpo; inactivatedAt é omitido quando nulo")
         void createsKey() throws Exception {
             UUID id = UUID.randomUUID();
-            when(service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
-                    .thenReturn(activeResponse(id, PixKeyType.CPF, VALID_CPF));
+            when(service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
+                    .thenReturn(created(activeResponse(id, PixKeyType.CPF, VALID_CPF)));
 
             mockMvc.perform(post(BASE)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -104,8 +112,8 @@ class PixKeyControllerTest {
         void createsRandomKeyWithoutValue() throws Exception {
             UUID id = UUID.randomUUID();
             String generated = UUID.randomUUID().toString();
-            when(service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null)))
-                    .thenReturn(activeResponse(id, PixKeyType.RANDOM, generated));
+            when(service.create(new CreatePixKeyRequest(PixKeyType.RANDOM, null), null))
+                    .thenReturn(created(activeResponse(id, PixKeyType.RANDOM, generated)));
 
             mockMvc.perform(post(BASE)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -191,7 +199,7 @@ class PixKeyControllerTest {
         @Test
         @DisplayName("409: chave duplicada")
         void duplicateKeyReturnsConflict() throws Exception {
-            when(service.create(any())).thenThrow(new DuplicatePixKeyException());
+            when(service.create(any(), any())).thenThrow(new DuplicatePixKeyException());
 
             mockMvc.perform(post(BASE)
                             .contentType(MediaType.APPLICATION_JSON)
@@ -201,6 +209,82 @@ class PixKeyControllerTest {
                     .andExpect(jsonPath("$.type").value(PROBLEMS + "duplicate-pix-key"))
                     .andExpect(jsonPath("$.title").value("Chave PIX já cadastrada"))
                     .andExpect(jsonPath("$.detail", containsString("Já existe")));
+        }
+    }
+
+    @Nested
+    @DisplayName("POST com Idempotency-Key")
+    class Idempotency {
+
+        private final UUID idempotencyKey = UUID.randomUUID();
+
+        @Test
+        @DisplayName("o header chega ao Service; cadastro novo não leva Idempotent-Replayed")
+        void passesKeyToService() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), idempotencyKey))
+                    .thenReturn(created(activeResponse(id, PixKeyType.CPF, VALID_CPF)));
+
+            mockMvc.perform(postCpf().header("Idempotency-Key", idempotencyKey.toString()))
+                    .andExpect(status().isCreated())
+                    .andExpect(header().doesNotExist("Idempotent-Replayed"));
+        }
+
+        @Test
+        @DisplayName("replay: 201 com o mesmo Location e corpo, mais Idempotent-Replayed: true")
+        void replayAddsHeader() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.create(any(), any()))
+                    .thenReturn(new CreatePixKeyResult(activeResponse(id, PixKeyType.CPF, VALID_CPF), true));
+
+            mockMvc.perform(postCpf().header("Idempotency-Key", idempotencyKey.toString()))
+                    .andExpect(status().isCreated())
+                    .andExpect(header().string("Location", endsWith(BASE + "/" + id)))
+                    .andExpect(header().string("Idempotent-Replayed", "true"))
+                    .andExpect(jsonPath("$.id").value(id.toString()));
+        }
+
+        @Test
+        @DisplayName("400: Idempotency-Key fora do formato UUID, sem ecoar o valor e sem chegar ao Service")
+        void rejectsNonUuidKey() throws Exception {
+            mockMvc.perform(postCpf().header("Idempotency-Key", "52998224725"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "invalid-parameter"))
+                    .andExpect(jsonPath("$.detail").value("Valor inválido para o parâmetro 'Idempotency-Key'"))
+                    .andExpect(content().string(not(containsString("52998224725"))));
+
+            verifyNoInteractions(service);
+        }
+
+        @Test
+        @DisplayName("422: Idempotency-Key reutilizada com outro conteúdo")
+        void reusedKeyReturnsUnprocessable() throws Exception {
+            when(service.create(any(), any())).thenThrow(new IdempotencyKeyReusedException());
+
+            mockMvc.perform(postCpf().header("Idempotency-Key", idempotencyKey.toString()))
+                    .andExpect(status().isUnprocessableEntity())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "idempotency-key-reused"))
+                    .andExpect(jsonPath("$.title").value("Idempotency-Key reutilizada"))
+                    .andExpect(jsonPath("$.instance").value(BASE));
+        }
+
+        @Test
+        @DisplayName("409: outra requisição com a mesma Idempotency-Key em processamento")
+        void inProgressReturnsConflict() throws Exception {
+            when(service.create(any(), any())).thenThrow(new IdempotencyKeyInProgressException());
+
+            mockMvc.perform(postCpf().header("Idempotency-Key", idempotencyKey.toString()))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "idempotency-key-in-progress"))
+                    .andExpect(jsonPath("$.title").value("Idempotency-Key em processamento"));
+        }
+
+        private MockHttpServletRequestBuilder postCpf() {
+            return post(BASE)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"keyType":"CPF","keyValue":"52998224725"}""");
         }
 
         @Test

@@ -21,11 +21,16 @@ public class PixKeyMetrics {
     // Sem o sufixo "created": o Prometheus o reserva para timestamps e o removeria do nome.
     static final String REGISTRATIONS = "pix.keys.registrations";
     static final String INACTIVATIONS = "pix.keys.inactivations";
+    static final String REPLAYS = "pix.keys.idempotent.replays";
 
     private final Map<PixKeyType, Counter> created = new EnumMap<>(PixKeyType.class);
     private final Map<PixKeyType, Counter> inactivated = new EnumMap<>(PixKeyType.class);
+    private final Counter replays;
 
     public PixKeyMetrics(MeterRegistry registry) {
+        this.replays = Counter.builder(REPLAYS)
+                .description("Cadastros repetidos com a mesma Idempotency-Key, sem criar chave nova")
+                .register(registry);
         for (PixKeyType type : PixKeyType.values()) {
             created.put(type, counter(registry, REGISTRATIONS, "Chaves PIX cadastradas", type));
             inactivated.put(type, counter(registry, INACTIVATIONS, "Chaves PIX inativadas", type));
@@ -38,6 +43,11 @@ public class PixKeyMetrics {
 
     public void keyInactivated(PixKeyType type) {
         inactivated.get(type).increment();
+    }
+
+    /** Retry com a mesma Idempotency-Key que não criou nada de novo. */
+    public void creationReplayed() {
+        replays.increment();
     }
 
     private static Counter counter(MeterRegistry registry, String name, String description, PixKeyType type) {
