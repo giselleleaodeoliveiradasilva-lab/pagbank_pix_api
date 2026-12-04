@@ -25,7 +25,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
+
+      # Cache próprio em vez do "cache: maven" do setup-java: aquele usa só o hash do pom.xml, sem fallback,
+      # e qualquer mudança de dependência baixava tudo do Maven Central de novo (o que já rendeu 429).
+      # Com restore-keys, um pom.xml novo parte do cache anterior (o da main, num PR) e baixa só a diferença.
+      - name: Cache do Maven (repositório local e distribuição do wrapper)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper/dists
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: |
+            maven-${{ runner.os }}-
 
       # O runner do Ubuntu já tem Docker, que o Testcontainers usa para subir o PostgreSQL.
       - name: ./mvnw verify (testes + gate de 80% do JaCoCo)
