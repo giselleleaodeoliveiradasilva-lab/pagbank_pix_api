@@ -72,6 +72,13 @@ pixkeys:
     ttl: PT24H
     # Intervalo da limpeza agendada dos registros vencidos.
     purge-interval: PT1H
+  security:
+    jwt:
+      # Chave HMAC (HS256) que assina e valida os tokens: pelo menos 32 bytes. O valor padrão serve só para rodar
+      # na máquina local (sem perfil ou no dev). No prod ela vem só da variável JWT_SECRET, sem padrão.
+      secret: ${JWT_SECRET:local-dev-only-secret-not-for-production-use}
+      # Validade dos tokens emitidos por POST /dev/token (só no perfil dev).
+      dev-token-ttl: PT1H
 
 logging:
   # Correlation id de cada requisição (CorrelationIdFilter) nas linhas de log em texto; fora de uma

@@ -1,5 +1,7 @@
 package br.com.pixkeys.integration;
 
+import br.com.pixkeys.security.DevTokenController;
+import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
 import br.com.pixkeys.support.PostgresContainerConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -11,6 +13,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -78,12 +81,15 @@ class ProfileConfigurationTest {
     @Nested
     @SpringBootTest
     @AutoConfigureMockMvc
+    @Import(AuthenticatedMockMvcConfig.class)
     @ActiveProfiles("prod")
     @DisplayName("com o perfil prod")
     class ProdProfile {
 
         // Sem @ServiceConnection de propósito: ele ignoraria a URL do application-prod.yml. Aqui o container
         // entra pelas mesmas variáveis que a produção usa. O Ryuk do Testcontainers remove o container no fim.
+        private static final String PROD_JWT_SECRET = "prod-profile-test-secret-0123456789abcdef";
+
         private static final PostgreSQLContainer<?> POSTGRES =
                 new PostgreSQLContainer<>(PostgresContainerConfig.POSTGRES_IMAGE);
 
@@ -93,6 +99,7 @@ class ProfileConfigurationTest {
             registry.add("DB_URL", POSTGRES::getJdbcUrl);
             registry.add("DB_USERNAME", POSTGRES::getUsername);
             registry.add("DB_PASSWORD", POSTGRES::getPassword);
+            registry.add("JWT_SECRET", () -> PROD_JWT_SECRET);
         }
 
         @Autowired
@@ -123,6 +130,18 @@ class ProfileConfigurationTest {
             mockMvc.perform(get("/api/v1/pix-keys"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.page.totalElements").isNumber());
+        }
+
+        @Test
+        @DisplayName("a chave dos tokens vem da variável JWT_SECRET, e não do padrão local")
+        void jwtSecretComesFromEnvironmentVariable() {
+            assertThat(environment.getProperty("pixkeys.security.jwt.secret")).isEqualTo(PROD_JWT_SECRET);
+        }
+
+        @Test
+        @DisplayName("sem o perfil dev, não existe emissor de tokens")
+        void noDevTokenEndpoint() {
+            assertThat(context.getBeanNamesForType(DevTokenController.class)).isEmpty();
         }
 
         @Test

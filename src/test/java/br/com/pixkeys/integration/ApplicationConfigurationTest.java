@@ -1,5 +1,7 @@
 package br.com.pixkeys.integration;
 
+import br.com.pixkeys.security.Scopes;
+import br.com.pixkeys.support.TestTokens;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -7,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.http.HttpHeaders;
 import org.springframework.orm.jpa.support.OpenEntityManagerInViewInterceptor;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -48,9 +51,13 @@ class ApplicationConfigurationTest {
     @Test
     @DisplayName("actuator: só health, info e prometheus ficam expostos (env e beans, não)")
     void onlyHealthAndInfoAreExposed() throws Exception {
+        // Com um token de todos os escopos: sem token, o 401 viria antes e esconderia se o endpoint existe.
+        String token = TestTokens.bearer(Scopes.ALL.toArray(String[]::new));
         mockMvc.perform(get("/actuator/info")).andExpect(status().isOk());
-        mockMvc.perform(get("/actuator/env")).andExpect(status().isNotFound());
-        mockMvc.perform(get("/actuator/beans")).andExpect(status().isNotFound());
+        mockMvc.perform(get("/actuator/env").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/actuator/beans").header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isNotFound());
     }
 
     @Test

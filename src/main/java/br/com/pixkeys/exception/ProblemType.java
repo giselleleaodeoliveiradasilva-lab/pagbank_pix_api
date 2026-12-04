@@ -12,6 +12,8 @@ public enum ProblemType {
     VALIDATION_ERROR("validation-error", "Dados inválidos"),
     MALFORMED_REQUEST("malformed-request", "Requisição malformada"),
     INVALID_PARAMETER("invalid-parameter", "Parâmetro inválido"),
+    UNAUTHORIZED("unauthorized", "Não autenticado"),
+    FORBIDDEN("forbidden", "Acesso negado"),
     PIX_KEY_NOT_FOUND("pix-key-not-found", "Chave PIX não encontrada"),
     RESOURCE_NOT_FOUND("resource-not-found", "Recurso não encontrado"),
     METHOD_NOT_ALLOWED("method-not-allowed", "Método não suportado"),

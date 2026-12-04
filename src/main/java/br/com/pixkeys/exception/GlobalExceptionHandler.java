@@ -1,11 +1,9 @@
 package br.com.pixkeys.exception;
 
-import br.com.pixkeys.observability.CorrelationIdFilter;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
@@ -25,12 +23,8 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -42,16 +36,6 @@ import java.util.stream.Stream;
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
-
-    /**
-     * Em /by-key/{keyValue} a URI carrega CPF, e-mail ou telefone. Tudo depois de /by-key/ é mascarado
-     * (inclusive rotas inexistentes abaixo dele), já que o path vai para o log e para o campo instance.
-     */
-    private static final Pattern KEY_VALUE_IN_PATH = Pattern.compile("(/by-key/).+");
-    private static final String MASKED_KEY_VALUE = "$1***";
-
-    /** Usado só se o path mascarado não formar uma URI válida; nunca carrega o path original. */
-    private static final URI UNKNOWN_INSTANCE = URI.create("/");
 
     // ===== Regras de negócio =====
 
@@ -186,16 +170,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                     status.value(), type, path, detail);
         }
 
-        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
-        problem.setType(type.uri());
-        problem.setTitle(type.title());
-        // Sempre preenchido: se ficasse nulo, o Spring MVC o completaria com a URI original, sem a máscara.
-        problem.setInstance(instance(path));
-        problem.setProperty("timestamp", Instant.now());
-        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
-        if (correlationId != null) {
-            problem.setProperty("correlationId", correlationId);
-        }
+        ProblemDetail problem = ProblemDetails.create(status, type, detail, path);
         if (violations != null) {
             problem.setProperty("violations", violations);
         }
@@ -246,18 +221,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @Nullable
     private static String path(WebRequest request) {
         return (request instanceof ServletWebRequest servletRequest)
-                ? KEY_VALUE_IN_PATH.matcher(servletRequest.getRequest().getRequestURI()).replaceFirst(MASKED_KEY_VALUE)
+                ? ProblemDetails.maskPath(servletRequest.getRequest().getRequestURI())
                 : null;
-    }
-
-    private static URI instance(@Nullable String maskedPath) {
-        if (maskedPath == null) {
-            return UNKNOWN_INSTANCE;
-        }
-        try {
-            return new URI(maskedPath);
-        } catch (URISyntaxException ex) {
-            return UNKNOWN_INSTANCE;
-        }
     }
 }

@@ -3,6 +3,7 @@
 #   DB_URL       ex.: jdbc:postgresql://localhost:5432/pixdb
 #   DB_USERNAME
 #   DB_PASSWORD
+#   JWT_SECRET   chave HMAC dos tokens, com pelo menos 32 bytes
 
 spring:
   datasource:
@@ -14,6 +15,11 @@ spring:
   h2:
     console:
       enabled: false
+
+pixkeys:
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
 
 # A documentação interativa fica só fora de produção: em prod ela expõe o contrato inteiro sem autenticação.
 springdoc:

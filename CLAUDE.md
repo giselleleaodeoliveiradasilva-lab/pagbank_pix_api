@@ -135,7 +135,9 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
 - Titular e conta, limite de chaves por titular e tipo `CNPJ`
 - Recadastro de chave inativada após o período de carência
 - Trilha de auditoria
-- Spring Security + JWT e rate limiting
+- [x] Spring Security + JWT (`security/`: resource server HS256 com `JWT_SECRET`, escopos `pix-keys:read`,
+  `pix-keys:write` e `metrics:read`, 401/403 em RFC 9457, `/actuator/prometheus` protegido, `POST /dev/token` só no `dev`)
+- Rate limiting
 - ArchUnit e PIT
 
 ---
@@ -165,8 +167,9 @@ pix-key-api/
     │   │   ├── dto/              CreatePixKeyRequest, PixKeyResponse
     │   │   ├── mapper/           PixKeyMapper
     │   │   ├── validation/       @ValidPixKey, PixKeyValidator, CpfValidator, KeyNormalizer
-    │   │   ├── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, FieldViolation
-    │   │   └── observability/    CorrelationIdFilter, PixKeyMetrics
+    │   │   ├── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, ProblemDetails, FieldViolation
+    │   │   ├── observability/    CorrelationIdFilter, PixKeyMetrics
+    │   │   └── security/         SecurityConfig, Scopes, JwtSecretKey, ProblemSecurityHandler, DevToken* (só dev)
     │   └── resources/
     │       ├── application.yml
     │       ├── application-dev.yml
@@ -180,7 +183,7 @@ pix-key-api/
         ├── repository/           @DataJpaTest + PostgreSQL (Testcontainers)
         ├── controller/           @WebMvcTest
         ├── integration/          @SpringBootTest (fluxo completo, configuração e perfis)
-        └── support/              PixKeyTestFactory, PostgresContainerConfig
+        └── support/              PixKeyTestFactory, PostgresContainerConfig, AuthenticatedMockMvcConfig, TestTokens
 ```
 
 **Dependências entre camadas (sempre para baixo):**
@@ -224,7 +227,8 @@ docker compose up --build
 | Swagger UI (desligado no `prod`) | http://localhost:8080/swagger-ui.html |
 | Console H2 (dev) | http://localhost:8080/h2-console — JDBC `jdbc:h2:mem:pixdb`, usuário `sa`, senha vazia |
 | Health | http://localhost:8080/actuator/health |
-| Métricas | http://localhost:8080/actuator/prometheus |
+| Métricas (token com `metrics:read`) | http://localhost:8080/actuator/prometheus |
+| Token local (só `dev`) | `POST` http://localhost:8080/dev/token — cole o `accessToken` no Authorize do Swagger |
 
 ---
 
@@ -272,6 +276,13 @@ docker compose up --build
     Spring monta para as exceções dele é descartado (o de rota inexistente repete a URI).
 - A `Idempotency-Key` guarda só o id da chave PIX criada, nunca o corpo do pedido: a repetição é comparada com a
   própria chave (tipo e valor normalizado).
+- Toda rota da API exige JWT; só health, info, Swagger/OpenAPI e o console H2 (dev) são públicos. Rota nova nasce
+  protegida (`anyRequest().authenticated()`): ao criar uma rota pública, libere-a explicitamente no `SecurityConfig`
+  e cubra com teste no `SecurityTest`.
+- Os 401/403 nascem nos filtros do Spring Security, fora do `GlobalExceptionHandler`: o `ProblemSecurityHandler`
+  usa o mesmo `ProblemDetails` (máscara do path e `instance`). Nunca ecoe o token nem o motivo técnico da recusa.
+- Testes de comportamento da API importam `AuthenticatedMockMvcConfig` (token com todos os escopos); regras de acesso
+  ficam no `SecurityTest`, com tokens assinados de verdade (`TestTokens`).
 - Métricas nunca levam o valor da chave como tag (dado pessoal e cardinalidade). As métricas HTTP usam o
   template da rota, não a URI real.
 - O correlation id só aceita UUID no header `X-Correlation-Id`: valor livre permitiria gravar dado pessoal ou

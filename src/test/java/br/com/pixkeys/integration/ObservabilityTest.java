@@ -1,6 +1,7 @@
 package br.com.pixkeys.integration;
 
 import br.com.pixkeys.observability.CorrelationIdFilter;
+import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
 import br.com.pixkeys.repository.PixKeyRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -11,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
@@ -36,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @AutoConfigureObservability
+@Import(AuthenticatedMockMvcConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class ObservabilityTest {
 
