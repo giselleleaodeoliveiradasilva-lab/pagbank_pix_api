@@ -153,7 +153,7 @@ pix-key-api/
 ├── docker-compose.yml            (fase 7)
 ├── .github/workflows/ci.yml      (fase 7)
 ├── docs/problems.md              (fase 7, tipos de problema da RFC 9457)
-├── docs/adr/                     (opcional)
+├── docs/adr/                     (ADRs 0001-0008, índice em docs/adr/README.md)
 └── src/
     ├── main/
     │   ├── java/br/com/pixkeys/

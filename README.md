@@ -5,50 +5,61 @@
 ![Java 21](https://img.shields.io/badge/Java-21-orange)
 ![Spring Boot 3.5](https://img.shields.io/badge/Spring%20Boot-3.5-6DB33F)
 
-API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleatória), construída com **Java 21** e **Spring Boot 3**, com foco em código limpo, regras de negócio explícitas e uma suíte de testes em vários níveis, incluindo integração contra PostgreSQL real.
+API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleatória), construída com **Java 21** e **Spring Boot 3**, com foco em código limpo, regras de negócio explícitas, segurança, proteção de dados pessoais e uma suíte de testes em vários níveis, incluindo integração contra PostgreSQL real.
+
+## Destaques
+
+| Área | O que está implementado |
+|---|---|
+| **Domínio** | Cadastro de chaves `CPF`, `EMAIL`, `PHONE` e `RANDOM`; validação por tipo (CPF com dígitos verificadores); consulta por ID e por valor; listagem paginada com filtro de status; inativação lógica, sem apagar nem alterar a chave |
+| **Confiabilidade** | `Idempotency-Key` no cadastro (retry seguro, sem duplicar a chave); concorrência otimista com `@Version`; unicidade garantida no banco |
+| **Segurança** | OAuth2 Resource Server com JWT e escopos de leitura, escrita e métricas; erros 401/403 no mesmo padrão da API; token local para testes no perfil `dev` |
+| **Dados pessoais (LGPD)** | Nenhum CPF, e-mail ou telefone em logs, mensagens de erro ou métricas; path de `/by-key/` mascarado |
+| **Erros** | RFC 9457 (Problem Details), com um `type` documentado para cada problema |
+| **Observabilidade** | Métricas Prometheus (negócio e HTTP), correlation id por requisição e logs JSON (ECS) em produção |
+| **Banco** | PostgreSQL 17 com schema versionado pelo Flyway; H2 para rodar localmente sem Docker |
+| **Qualidade** | Testes unitários, de fatia e de integração contra PostgreSQL (Testcontainers), com gate de 80% de cobertura |
+| **Entrega** | Dockerfile multi-stage, Docker Compose (API + PostgreSQL) e CI no GitHub Actions |
+| **Documentação** | Swagger UI com autenticação, [tipos de erro](docs/problems.md) e [ADRs](docs/adr/README.md) com as decisões de arquitetura |
 
 ## Sumário
 
-- [Funcionalidades](#funcionalidades)
-- [Stack](#stack)
+- [Como testar em 3 passos](#como-testar-em-3-passos)
 - [Como executar](#como-executar)
 - [Endpoints](#endpoints)
-- [Exemplos de uso](#exemplos-de-uso)
 - [Segurança](#segurança)
 - [Idempotência](#idempotência)
 - [Regras de negócio](#regras-de-negócio)
+- [Exemplos de uso](#exemplos-de-uso)
 - [Formato de erro](#formato-de-erro)
+- [Observabilidade](#observabilidade)
 - [Arquitetura](#arquitetura)
 - [Decisões técnicas](#decisões-técnicas)
 - [Testes](#testes)
 - [Integração contínua](#integração-contínua)
-- [Observabilidade](#observabilidade)
+- [Stack](#stack)
 - [Próximos passos](#próximos-passos)
 
-## Funcionalidades
+## Como testar em 3 passos
 
-- Cadastro de chaves PIX dos tipos `CPF`, `EMAIL`, `PHONE` e `RANDOM`
-- Listagem paginada, com filtro opcional por status
-- Consulta por ID e pelo valor da chave
-- Inativação lógica (a chave é mantida para auditoria)
-- Validação por tipo de chave (CPF com dígitos verificadores, e-mail, telefone e chave aleatória gerada pelo servidor)
-- Tratamento global de erros no padrão RFC 9457 (Problem Details), com um tipo documentado para cada problema
-- Documentação interativa via Swagger UI
-- Observabilidade: métricas no formato Prometheus, correlation id por requisição e logs em JSON em produção
+Pré-requisito: JDK 21. O Maven Wrapper baixa o Maven sozinho.
 
-## Stack
+1. **Suba a API no perfil `dev`** (H2 em memória, Swagger e console H2 ligados):
 
-| Item | Tecnologia |
-|---|---|
-| Linguagem | Java 21 |
-| Framework | Spring Boot 3.5.x (Web, Data JPA, Validation, Actuator) |
-| Banco | PostgreSQL 17 em produção; H2 em memória para desenvolvimento local |
-| Migrations | Flyway (`db/migration`), com o Hibernate só validando o schema |
-| Documentação | springdoc-openapi (Swagger UI) |
-| Testes | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL) |
-| Cobertura | JaCoCo, com gate mínimo de 80% de linhas no `./mvnw verify` |
-| Build | Maven (wrapper incluído) |
-| Entrega | Dockerfile multi-stage, Docker Compose e GitHub Actions |
+   ```bash
+   ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+   ```
+
+   No Windows (PowerShell), use `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"`.
+
+2. **Abra o Swagger:** http://localhost:8080/swagger-ui.html
+
+3. **Gere um token e autorize:**
+   1. Em **Token de desenvolvimento**, abra `POST /dev/token`, clique em **Try it out** e depois em **Execute**. O corpo de exemplo já pede leitura e escrita, o suficiente para usar todas as rotas de chaves PIX; com `{}`, o token sai com todos os escopos, inclusive `metrics:read`. O token vale por 1 hora.
+   2. Copie o valor de `accessToken` da resposta.
+   3. Clique em **Authorize** (cadeado, no topo da página), cole o token e confirme.
+
+Pronto: as rotas de **Chaves PIX** passam a responder. Para ver a segurança funcionando, gere um token só com `{"scopes":["pix-keys:read"]}` e tente cadastrar uma chave: a resposta é `403`.
 
 ## Como executar
 
@@ -56,6 +67,26 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 git clone https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api.git
 cd pagbank_pix_api
 ```
+
+### Localmente, com H2
+
+**Pré-requisito:** JDK 21. O Maven Wrapper (`./mvnw`, ou `mvnw.cmd` no Windows) baixa o Maven sozinho.
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev    # H2 + Swagger + console H2 + POST /dev/token
+./mvnw spring-boot:run                                   # H2 + Swagger, sem console H2 e sem /dev/token
+```
+
+| Recurso | URL |
+|---|---|
+| Swagger UI | http://localhost:8080/swagger-ui.html |
+| Token local (só `dev`) | `POST` http://localhost:8080/dev/token |
+| API | http://localhost:8080/api/v1/pix-keys |
+| Console H2 (só `dev`) | http://localhost:8080/h2-console (JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa`, senha vazia) |
+| Health check | http://localhost:8080/actuator/health |
+| Métricas (token com `metrics:read`) | http://localhost:8080/actuator/prometheus |
+
+No H2, os dados vivem em memória e são perdidos ao reiniciar a aplicação.
 
 ### Com Docker (API + PostgreSQL)
 
@@ -65,51 +96,99 @@ cd pagbank_pix_api
 docker compose up --build
 ```
 
-Sobe a API no perfil `prod` e um PostgreSQL 17. O Flyway cria o schema na primeira subida, e os dados ficam no volume `pix-db-data` (`docker compose down -v` apaga tudo). As credenciais do banco são só para a máquina local; para trocá-las, crie um `.env` (ignorado pelo git) com `POSTGRES_USER`, `POSTGRES_PASSWORD` e `JWT_SECRET`.
+Sobe a API no perfil `prod` e um PostgreSQL 17. O Flyway aplica as migrations na subida, e os dados ficam no volume `pix-db-data`, que sobrevive a `docker compose down` e a novas subidas (só `docker compose down -v` o apaga). As credenciais e a `JWT_SECRET` do compose são só para a máquina local; para trocá-las, crie um `.env` (ignorado pelo git) com `POSTGRES_USER`, `POSTGRES_PASSWORD` e `JWT_SECRET`.
 
-No perfil `prod`, o Swagger UI e o console H2 ficam desligados.
-
-### Localmente, com H2
-
-**Pré-requisito:** JDK 21. O Maven Wrapper (`./mvnw`, ou `mvnw.cmd` no Windows) baixa o Maven sozinho.
-
-```bash
-./mvnw spring-boot:run                                   # H2 em memória
-./mvnw spring-boot:run -Dspring-boot.run.profiles=dev    # H2 + console web
-```
-
-| Recurso | URL |
-|---|---|
-| API | http://localhost:8080/api/v1/pix-keys |
-| Swagger UI (fora do `prod`) | http://localhost:8080/swagger-ui.html |
-| Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
-| Health check | http://localhost:8080/actuator/health |
-| Métricas (Prometheus, exige token com `metrics:read`) | http://localhost:8080/actuator/prometheus |
-| Token local (perfil `dev`) | `POST` http://localhost:8080/dev/token |
-
-Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
+No perfil `prod`, o Swagger, o console H2 e o `POST /dev/token` ficam desligados: a API só valida tokens emitidos por um provedor de identidade (veja [Segurança](#segurança)).
 
 ### Perfis
 
-| Perfil | Banco | Swagger UI | Console H2 | Log da aplicação |
-|---|---|---|---|---|
-| nenhum | H2 em memória | sim | não | `DEBUG`, em texto |
-| `dev` | H2 em memória | sim | sim | `DEBUG`, em texto |
-| `prod` | PostgreSQL via `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` | não | não | `INFO`, em JSON (ECS) |
+| Perfil | Banco | Swagger UI | Console H2 | `POST /dev/token` | Log da aplicação |
+|---|---|---|---|---|---|
+| nenhum | H2 em memória | sim | não | não | `DEBUG`, em texto |
+| `dev` | H2 em memória | sim | sim | sim | `DEBUG`, em texto |
+| `prod` | PostgreSQL via `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` | não | não | não | `INFO`, em JSON (ECS) |
 
-O perfil `prod` não tem credenciais padrão: sem `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` e `JWT_SECRET`, a aplicação não sobe.
+O perfil `prod` não tem valores padrão: sem `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` e `JWT_SECRET`, a aplicação não sobe.
 
 ## Endpoints
 
-| Método | Rota | Descrição | Sucesso |
-|---|---|---|---|
-| `POST` | `/api/v1/pix-keys` | Cria uma chave (aceita `Idempotency-Key`) | `201` + header `Location` |
-| `GET` | `/api/v1/pix-keys` | Lista chaves (paginado, filtro `status`) | `200` |
-| `GET` | `/api/v1/pix-keys/{id}` | Busca por ID | `200` |
-| `GET` | `/api/v1/pix-keys/by-key/{keyValue}` | Busca pelo valor da chave | `200` |
-| `PATCH` | `/api/v1/pix-keys/{id}/inactivate` | Inativa a chave | `200` |
+| Método | Rota | Descrição | Escopo | Sucesso |
+|---|---|---|---|---|
+| `POST` | `/api/v1/pix-keys` | Cria uma chave (aceita `Idempotency-Key`) | `pix-keys:write` | `201` + header `Location` |
+| `GET` | `/api/v1/pix-keys` | Lista chaves (paginado, filtro `status`) | `pix-keys:read` | `200` |
+| `GET` | `/api/v1/pix-keys/{id}` | Busca por ID | `pix-keys:read` | `200` |
+| `GET` | `/api/v1/pix-keys/by-key/{keyValue}` | Busca pelo valor da chave | `pix-keys:read` | `200` |
+| `PATCH` | `/api/v1/pix-keys/{id}/inactivate` | Inativa a chave | `pix-keys:write` | `200` |
+| `POST` | `/dev/token` | Gera um token local (só no perfil `dev`) | público | `200` |
 
 Parâmetros de listagem: `status` (`ACTIVE` ou `INACTIVE`), `page`, `size` (máximo 100) e `sort` (padrão: `createdAt,desc`).
+
+## Segurança
+
+A API é um *resource server* OAuth2: toda rota de `/api/v1/pix-keys` exige um token JWT no header `Authorization: Bearer <token>`, validado pela assinatura (HS256), pelo algoritmo e pela data de validade. O acesso é decidido pelos escopos do token:
+
+| Escopo | Libera |
+|---|---|
+| `pix-keys:read` | `GET` em `/api/v1/pix-keys/**` (listar, buscar por ID e por valor) |
+| `pix-keys:write` | `POST` e `PATCH` em `/api/v1/pix-keys/**` (cadastrar e inativar) |
+| `metrics:read` | `/actuator/prometheus` |
+
+- São públicos: `/actuator/health`, `/actuator/info`, o Swagger e o OpenAPI (fora do `prod`) e o console H2 (só no `dev`). Qualquer outra rota exige token, para que nenhuma rota nova nasça pública.
+- Sem token, ou com token inválido, a resposta é `401` `unauthorized`. Com token sem o escopo necessário, `403` `forbidden`. Os dois seguem o formato RFC 9457, com o path mascarado em `/by-key/***`.
+- A chave HMAC vem de `JWT_SECRET` (pelo menos 32 bytes). No `prod` ela é obrigatória: sem ela, a aplicação não sobe. Fora dele, há uma chave padrão só para a máquina local.
+- A API não emite tokens em produção: eles viriam de um provedor de identidade. Para testar localmente, o perfil `dev` tem o `POST /dev/token`:
+
+```bash
+# Token com todos os escopos (validade de 1 hora)
+curl -X POST localhost:8080/dev/token
+
+# Token só de leitura
+curl -X POST localhost:8080/dev/token -H "Content-Type: application/json" -d '{"scopes":["pix-keys:read"]}'
+
+# Usando o token
+curl localhost:8080/api/v1/pix-keys -H "Authorization: Bearer <accessToken>"
+```
+
+Decisão registrada no [ADR 0007](docs/adr/0007-seguranca-jwt-resource-server.md).
+
+## Idempotência
+
+Uma falha de rede no meio do `POST` deixa o cliente sem saber se a chave foi criada. Para repetir o pedido com segurança, envie um UUID gerado pelo cliente no header `Idempotency-Key`:
+
+```bash
+curl -i -X POST localhost:8080/api/v1/pix-keys \
+  -H "Authorization: Bearer <accessToken>" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 6f1b2c9e-3d4a-4b8f-9a71-2e5c8d0f4a13" \
+  -d '{"keyType":"CPF","keyValue":"52998224725"}'
+```
+
+| Situação | Resposta |
+|---|---|
+| Primeira vez | `201`, chave criada |
+| Mesma `Idempotency-Key` e mesmo conteúdo | `201` com a mesma chave, o mesmo `Location` e o header `Idempotent-Replayed: true`. Nada é criado de novo |
+| Mesma `Idempotency-Key` com outro conteúdo | `422` `idempotency-key-reused` |
+| Mesma `Idempotency-Key` enquanto o primeiro pedido ainda está sendo gravado | `409` `idempotency-key-in-progress`: repita em instantes para receber o replay |
+| Valor fora do formato UUID | `400` `invalid-parameter` |
+
+- "Mesmo conteúdo" é comparado depois da normalização: `Ana@X.com` repete `ana@x.com`. Em `RANDOM`, basta o tipo, e o replay devolve o mesmo UUID gerado na primeira vez.
+- A `Idempotency-Key` vale por 24 horas (`pixkeys.idempotency.ttl`). Depois disso pode ser reutilizada, e uma limpeza agendada (`pixkeys.idempotency.purge-interval`, a cada hora) apaga os registros vencidos.
+- Sem o header, o comportamento é o de sempre: repetir o cadastro devolve `409` `duplicate-pix-key`.
+
+Decisão registrada no [ADR 0006](docs/adr/0006-idempotency-key-no-cadastro.md).
+
+## Regras de negócio
+
+| Tipo | Formato aceito | Observação |
+|---|---|---|
+| `CPF` | 11 dígitos, sem pontuação | Valida os dígitos verificadores e rejeita sequências repetidas |
+| `EMAIL` | E-mail válido, até 77 caracteres | Normalizado para minúsculas |
+| `PHONE` | `+55` + DDD + celular iniciado em 9 (ex.: `+5521987654321`) | Formato único, sem máscara |
+| `RANDOM` | Não informar o valor | O servidor gera um UUID |
+
+- O valor da chave é **único**: tentar cadastrá-lo de novo retorna `409`.
+- A chave nunca é alterada nem apagada. Ela só pode ser **inativada**, e inativar uma chave já inativa retorna `409`.
+- Uma chave inativada continua ocupando o valor, ou seja, não pode ser recadastrada nesta versão.
 
 ## Exemplos de uso
 
@@ -150,67 +229,6 @@ Exemplo de resposta de uma chave:
 
 O campo `inactivatedAt` só aparece depois que a chave é inativada.
 
-## Segurança
-
-A API é um *resource server* OAuth2: toda rota de `/api/v1/pix-keys` exige um token JWT no header `Authorization: Bearer <token>`, validado pela assinatura (HS256), pelo algoritmo e pela data de validade. O acesso é decidido pelos escopos do token:
-
-| Escopo | Libera |
-|---|---|
-| `pix-keys:read` | `GET` em `/api/v1/pix-keys/**` (listar, buscar por ID e por valor) |
-| `pix-keys:write` | `POST` e `PATCH` em `/api/v1/pix-keys/**` (cadastrar e inativar) |
-| `metrics:read` | `/actuator/prometheus` |
-
-- São públicos: `/actuator/health`, `/actuator/info`, o Swagger e o OpenAPI (fora do `prod`) e o console H2 (só no `dev`). Qualquer outra rota exige token, para que nenhuma rota nova nasça pública.
-- Sem token, ou com token inválido, a resposta é `401` `unauthorized`. Com token sem o escopo necessário, `403` `forbidden`. Os dois seguem o formato RFC 9457, com o path mascarado em `/by-key/***`.
-- A chave HMAC vem de `JWT_SECRET` (pelo menos 32 bytes). No `prod` ela é obrigatória: sem ela, a aplicação não sobe. Fora dele, há uma chave padrão só para a máquina local.
-- A API não emite tokens em produção: eles viriam de um provedor de identidade. Para testar localmente, o perfil `dev` tem o `POST /dev/token`:
-
-```bash
-# Token com todos os escopos (validade de 1 hora)
-curl -X POST localhost:8080/dev/token
-
-# Token só de leitura
-curl -X POST localhost:8080/dev/token -H "Content-Type: application/json" -d '{"scopes":["pix-keys:read"]}'
-
-# Usando o token
-curl localhost:8080/api/v1/pix-keys -H "Authorization: Bearer <accessToken>"
-```
-
-No Swagger, gere o token em `POST /dev/token`, clique em **Authorize** e cole o `accessToken`.
-
-Uma falha de rede no meio do `POST` deixa o cliente sem saber se a chave foi criada. Para repetir o pedido com segurança, envie um UUID gerado pelo cliente no header `Idempotency-Key`:
-
-```bash
-curl -i -X POST localhost:8080/api/v1/pix-keys \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: 6f1b2c9e-3d4a-4b8f-9a71-2e5c8d0f4a13" \
-  -d '{"keyType":"CPF","keyValue":"52998224725"}'
-```
-
-| Situação | Resposta |
-|---|---|
-| Primeira vez | `201`, chave criada |
-| Mesma `Idempotency-Key` e mesmo conteúdo | `201` com a mesma chave, o mesmo `Location` e o header `Idempotent-Replayed: true`. Nada é criado de novo |
-| Mesma `Idempotency-Key` com outro conteúdo | `422` `idempotency-key-reused` |
-| Mesma `Idempotency-Key` enquanto o primeiro pedido ainda está sendo gravado | `409` `idempotency-key-in-progress`: repita em instantes para receber o replay |
-| Valor fora do formato UUID | `400` `invalid-parameter` |
-
-- "Mesmo conteúdo" é comparado depois da normalização: `Ana@X.com` repete `ana@x.com`. Em `RANDOM`, basta o tipo, e o replay devolve o mesmo UUID gerado na primeira vez.
-- A `Idempotency-Key` vale por 24 horas (`pixkeys.idempotency.ttl`). Depois disso pode ser reutilizada, e uma limpeza agendada (`pixkeys.idempotency.purge-interval`, a cada hora) apaga os registros vencidos.
-- Sem o header, o comportamento é o de sempre: repetir o cadastro devolve `409` `duplicate-pix-key`.
-
-| Tipo | Formato aceito | Observação |
-|---|---|---|
-| `CPF` | 11 dígitos, sem pontuação | Valida os dígitos verificadores e rejeita sequências repetidas |
-| `EMAIL` | E-mail válido, até 77 caracteres | Normalizado para minúsculas |
-| `PHONE` | `+55` + DDD + celular iniciado em 9 (ex.: `+5521987654321`) | Formato único, sem máscara |
-| `RANDOM` | Não informar o valor | O servidor gera um UUID |
-
-- O valor da chave é **único**: tentar cadastrá-lo de novo retorna `409`.
-- O cadastro pode ser repetido com segurança enviando o header `Idempotency-Key` (veja [Idempotência](#idempotência)).
-- A chave nunca é alterada nem apagada. Ela só pode ser **inativada**, e inativar uma chave já inativa retorna `409`.
-- Uma chave inativada continua ocupando o valor, ou seja, não pode ser recadastrada nesta versão.
-
 ## Formato de erro
 
 Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/rfc/rfc9457) e saem com `Content-Type: application/problem+json`:
@@ -244,71 +262,6 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 | `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification`, `idempotency-key-in-progress` | Chave duplicada, chave já inativa, conflito de concorrência, cadastro com a mesma `Idempotency-Key` em andamento |
 | `422` | `idempotency-key-reused` | `Idempotency-Key` já usada com outro conteúdo |
 | `500` | `internal-error` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
-## Arquitetura
-
-Arquitetura em camadas, com dependências apontando sempre para baixo:
-
-```
-controller  →  service  →  repository  →  entity
-     ↓            ↓
-    dto        mapper / exception / validation
-```
-
-```
-src/main/java/br/com/pixkeys/
-├── config/        configuração do OpenAPI
-├── controller/    camada HTTP (sem regra de negócio)
-├── service/       regras de negócio e transações
-├── repository/    acesso a dados (Spring Data JPA)
-├── entity/        modelo de domínio
-├── enums/         PixKeyType, PixKeyStatus
-├── dto/           records de request e response
-├── mapper/        entidade → DTO
-├── validation/    @ValidPixKey, PixKeyValidator, CpfValidator
-└── exception/     exceções de domínio e GlobalExceptionHandler
-```
-
-## Decisões técnicas
-
-- **Entidade sem setters.** O estado só muda por comportamento (`inactivate()`), e a criação passa por um factory method que garante que toda chave nasce ativa.
-- **DTOs como `record`.** O contrato da API é imutável e a entidade nunca é exposta.
-- **Validação a nível de classe.** `keyValue` só faz sentido junto com `keyType`, então um único `@ValidPixKey` cruza os dois campos e reporta o erro no campo certo.
-- **Unicidade em duas camadas.** O Service checa antes para dar uma resposta rápida e clara, e a constraint única do banco cobre a condição de corrida entre requisições simultâneas.
-- **Concorrência otimista (`@Version`).** Duas inativações simultâneas não se sobrescrevem silenciosamente, e a segunda recebe `409`.
-- **Idempotência sem guardar o corpo.** A `Idempotency-Key` aponta para a chave PIX criada, e a repetição é comparada com a própria chave (tipo e valor normalizado). Nenhuma cópia do pedido, que teria CPF, e-mail ou telefone, fica guardada. A chave é reservada antes do cadastro, então duas requisições simultâneas nunca criam duas chaves.
-- **Normalização única** (minúsculas e trim) usada no cadastro e na consulta, de modo que `Ana@X.com` e `ana@x.com` são a mesma chave.
-- **Sem dado pessoal em log ou mensagem de erro.** Só `id` e tipo são logados, e o `toString()` da entidade omite o valor da chave. O log do Hibernate que repassaria a mensagem do banco numa violação de unicidade (com o valor duplicado) fica desligado.
-- **Schema versionado com Flyway.** O Hibernate roda com `ddl-auto: validate`: ele não cria nada, só confere se as entidades batem com as migrations.
-- **Testes contra o banco de produção.** Os testes de repositório e de integração sobem um PostgreSQL com Testcontainers, aplicando as mesmas migrations do ambiente real.
-- **Configuração de produção sem segredos.** O perfil `prod` lê o banco de variáveis de ambiente e desliga Swagger e console H2.
-- **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato RFC 9457. O campo `instance` é sempre preenchido pelo handler com o caminho mascarado: se ficasse vazio, o Spring o completaria com a URI original, que em `/by-key/` traz o valor da chave.
-- **Paginação com contrato estável** (`VIA_DTO`), e `open-in-view` desligado para não esconder consultas na camada web.
-
-## Testes
-
-**Pré-requisitos:** JDK 21 e Docker rodando (os testes de repositório e integração sobem um PostgreSQL com Testcontainers).
-
-```bash
-./mvnw test      # todos os testes
-./mvnw verify    # testes + relatório de cobertura + gate de 80%
-```
-
-O relatório de cobertura fica em `target/site/jacoco/index.html`.
-
-| Nível | Ferramenta | O que cobre |
-|---|---|---|
-| Unitário | JUnit 5 + Mockito | Entidade, validadores (CPF, e-mail, telefone, fronteira de 77 caracteres), mapper e Service (normalização, duplicidade, corrida, inativação) |
-| Repositório | `@DataJpaTest` + PostgreSQL (Testcontainers) | Constraint única (sem vazar o valor no log), imutabilidade do `keyValue`, `@Version` e consultas derivadas |
-| Web | `@WebMvcTest` | Cada resposta do `GlobalExceptionHandler`, header `Location` e formato de paginação |
-| Integração | `@SpringBootTest` + MockMvc + PostgreSQL (Testcontainers) | Fluxo completo, normalização de e-mail, `+` no telefone, limites de paginação e `sort` inválido |
-| Configuração | `@SpringBootTest` por perfil | Actuator, OpenAPI, perfil `dev` com console H2 e perfil `prod` com PostgreSQL vindo das variáveis de ambiente, sem Swagger e com log em `INFO` |
-
-## Integração contínua
-
-O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada push na `main` e em todo pull request:
-
-- **Build, testes e cobertura:** `./mvnw verify` com JDK 21, incluindo os testes com Testcontainers e o gate de 80% do JaCoCo. A cobertura de linhas aparece no resumo da execução, e o relatório HTML fica disponível como artefato.
-- **Imagem Docker:** `docker build` do Dockerfile, para garantir que a imagem continua montando.
 
 ## Observabilidade
 
@@ -336,7 +289,110 @@ INFO ... [3f6c1c1e-6a52-4f0b-9e57-0d3b5d6f2a11] b.c.pixkeys.service.PixKeyServic
 
 O valor da chave nunca vira tag. As métricas HTTP usam o template da rota (`/api/v1/pix-keys/by-key/{keyValue}`), e não a URI real, o que também evita uma série por chave consultada.
 
+## Arquitetura
+
+Arquitetura em camadas, com dependências apontando sempre para baixo:
+
+```
+controller  →  service  →  repository  →  entity
+     ↓            ↓
+    dto        mapper / exception / validation
+```
+
+```
+src/main/java/br/com/pixkeys/
+├── config/         OpenAPI, relógio e agendamento
+├── controller/     camada HTTP (sem regra de negócio)
+├── service/        regras de negócio, transações e idempotência
+├── repository/     acesso a dados (Spring Data JPA)
+├── entity/         modelo de domínio (PixKey, IdempotencyKey)
+├── enums/          PixKeyType, PixKeyStatus
+├── dto/            records de request e response
+├── mapper/         entidade → DTO
+├── validation/     @ValidPixKey, PixKeyValidator, CpfValidator, KeyNormalizer
+├── exception/      exceções de domínio, GlobalExceptionHandler, ProblemType, ProblemDetails
+├── observability/  CorrelationIdFilter, PixKeyMetrics
+└── security/       SecurityConfig, escopos, 401/403 em RFC 9457 e token local (dev)
+
+src/main/resources/db/migration/   V1__create_pix_keys.sql, V2__create_idempotency_keys.sql
+```
+
+## Decisões técnicas
+
+As decisões de arquitetura estão registradas como [ADRs em `docs/adr/`](docs/adr/README.md), cada uma com contexto, decisão e consequências:
+
+| ADR | Decisão |
+|---|---|
+| [0002](docs/adr/0002-postgresql-flyway-h2-local.md) | PostgreSQL com Flyway em produção e H2 só para rodar localmente |
+| [0003](docs/adr/0003-testes-contra-postgresql-com-testcontainers.md) | Testes de repositório e integração contra PostgreSQL com Testcontainers |
+| [0004](docs/adr/0004-erros-rfc-9457.md) | Erros no padrão RFC 9457, com um tipo por problema |
+| [0005](docs/adr/0005-dados-pessoais-fora-de-logs-e-erros.md) | Dados pessoais fora de logs, erros e métricas |
+| [0006](docs/adr/0006-idempotency-key-no-cadastro.md) | `Idempotency-Key` no cadastro, sem guardar o corpo do pedido |
+| [0007](docs/adr/0007-seguranca-jwt-resource-server.md) | Segurança com JWT (OAuth2 Resource Server) e escopos |
+| [0008](docs/adr/0008-observabilidade.md) | Observabilidade com Micrometer/Prometheus, correlation id e logs ECS |
+
+Decisões de código que valem para o projeto inteiro:
+
+- **Entidade sem setters.** O estado só muda por comportamento (`inactivate()`), e a criação passa por um factory method que garante que toda chave nasce ativa.
+- **DTOs como `record`.** O contrato da API é imutável e a entidade nunca é exposta.
+- **Validação a nível de classe.** `keyValue` só faz sentido junto com `keyType`, então um único `@ValidPixKey` cruza os dois campos e reporta o erro no campo certo.
+- **Unicidade em duas camadas.** O Service checa antes para dar uma resposta rápida e clara, e a constraint única do banco cobre a condição de corrida entre requisições simultâneas.
+- **Concorrência otimista (`@Version`).** Duas inativações simultâneas não se sobrescrevem silenciosamente, e a segunda recebe `409`.
+- **Normalização única** (minúsculas e trim) usada no cadastro e na consulta, de modo que `Ana@X.com` e `ana@x.com` são a mesma chave.
+- **Paginação com contrato estável** (`VIA_DTO`), e `open-in-view` desligado para não esconder consultas na camada web.
+
+## Testes
+
+**Pré-requisitos:** JDK 21 e Docker rodando (os testes de repositório e integração sobem um PostgreSQL com Testcontainers).
+
+```bash
+./mvnw test      # todos os testes
+./mvnw verify    # testes + relatório de cobertura + gate de 80%
+```
+
+O relatório de cobertura fica em `target/site/jacoco/index.html`.
+
+| Nível | Ferramenta | O que cobre |
+|---|---|---|
+| Unitário | JUnit 5 + Mockito | Entidades, validadores (CPF, e-mail, telefone, fronteira de 77 caracteres), mapper, Service (normalização, duplicidade, inativação, idempotência e a ordem reserva → checagem → gravação) e chave do JWT |
+| Repositório | `@DataJpaTest` + PostgreSQL (Testcontainers) | Constraint única (sem vazar o valor no log), imutabilidade do `keyValue`, `@Version` e consultas derivadas |
+| Web | `@WebMvcTest` | Cada resposta do `GlobalExceptionHandler`, header `Location`, `Idempotency-Key` e formato de paginação |
+| Integração | `@SpringBootTest` + MockMvc + PostgreSQL (Testcontainers) | Fluxo completo, normalização, `+` no telefone, paginação, idempotência (incluindo requisições simultâneas) e observabilidade |
+| Segurança | `@SpringBootTest` com tokens assinados de verdade | 401 (sem token, malformado, vencido, outra chave), 403 por escopo, rotas públicas, `prometheus` protegido e `POST /dev/token` só no `dev` |
+| Configuração | `@SpringBootTest` por perfil | Actuator, OpenAPI, perfil `dev` com console H2 e perfil `prod` com PostgreSQL e `JWT_SECRET` vindos do ambiente, sem Swagger e com log em `INFO` |
+
+## Integração contínua
+
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada push na `main` e em todo pull request:
+
+- **Build, testes e cobertura:** `./mvnw verify` com JDK 21, incluindo os testes com Testcontainers e o gate de 80% do JaCoCo. A cobertura de linhas aparece no resumo da execução, e o relatório HTML fica disponível como artefato.
+- **Imagem Docker:** `docker build` do Dockerfile, para garantir que a imagem continua montando.
+
+## Stack
+
+| Item | Tecnologia |
+|---|---|
+| Linguagem | Java 21 |
+| Framework | Spring Boot 3.5.x (Web, Data JPA, Validation, Actuator, Security / OAuth2 Resource Server) |
+| Banco | PostgreSQL 17 em produção; H2 em memória para desenvolvimento local |
+| Migrations | Flyway (`db/migration`), com o Hibernate só validando o schema |
+| Documentação | springdoc-openapi (Swagger UI), `docs/problems.md` e ADRs |
+| Observabilidade | Micrometer + Prometheus, logs estruturados ECS |
+| Testes | JUnit 5, Mockito, AssertJ, MockMvc, Spring Security Test, Testcontainers (PostgreSQL) |
+| Cobertura | JaCoCo, com gate mínimo de 80% de linhas no `./mvnw verify` |
+| Build | Maven (wrapper incluído) |
+| Entrega | Dockerfile multi-stage, Docker Compose e GitHub Actions |
+
 ## Próximos passos
 
-- Vínculo da chave com titular e conta, e limite de chaves por titular
-- Regra de recadastro de chaves inativadas após um período de carência
+Itens opcionais, fora do escopo entregue:
+
+- **Titular e conta:** vínculo da chave com titular e conta, limite de chaves por titular (pessoa física e jurídica, como no DICT do Banco Central) e o tipo `CNPJ`
+- **Recadastro após carência:** permitir cadastrar de novo o valor de uma chave inativada depois de um período
+- **Trilha de auditoria:** eventos de criação e inativação, com data e autor (o `sub` do token)
+- **Rate limiting** no `/by-key/`, contra enumeração de chaves
+- **Mascaramento nas listagens** (ex.: `***.982.247-**`), como reforço de LGPD
+- **ArchUnit**, para garantir as regras da arquitetura em camadas, e **PIT**, para teste de mutação
+- **Tokens RS256 com JWKS**, ao integrar com um provedor de identidade real ([ADR 0007](docs/adr/0007-seguranca-jwt-resource-server.md))
+- **Collection `.http`** e exemplos com `@ExampleObject` no Swagger
+- **Deploy público** com o link do Swagger
