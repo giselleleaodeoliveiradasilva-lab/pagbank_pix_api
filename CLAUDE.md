@@ -16,10 +16,12 @@ Guia para o Claude Code (e para qualquer pessoa) trabalhar neste repositório. A
 |---|---|
 | Linguagem | Java 21 |
 | Framework | Spring Boot 3.5.x (Web, Data JPA, Validation, Actuator) |
-| Banco | H2 em memória (fases 1–6) → PostgreSQL + Flyway (fase 7) |
+| Banco | PostgreSQL 17 + Flyway (perfil `prod` e testes de integração); H2 em memória no perfil padrão e no `dev` |
 | Documentação | springdoc-openapi (Swagger UI) |
-| Testes | JUnit 5, Mockito, AssertJ, MockMvc → Testcontainers (fase 7) |
-| Cobertura | JaCoCo, gate mínimo de 80% de linhas no `mvn verify` |
+| Testes | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL) |
+| Cobertura | JaCoCo, gate mínimo de 80% de linhas no `./mvnw verify` |
+| Erros | RFC 9457 (`ProblemDetail`, `application/problem+json`) |
+| Entrega | Dockerfile multi-stage, Docker Compose, GitHub Actions |
 | Build | Maven 3.9+ |
 | Pacote base | `br.com.pixkeys` |
 
@@ -100,7 +102,8 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
 - **Objetivo:** todo erro é previsível e segue o mesmo contrato.
 - **Tarefas:**
   - Exceções de domínio: `PixKeyNotFoundException`, `DuplicatePixKeyException`, `PixKeyAlreadyInactiveException`
-  - `ErrorResponse` (record) e `GlobalExceptionHandler` estendendo `ResponseEntityExceptionHandler`
+  - Contrato único de erro e `GlobalExceptionHandler` estendendo `ResponseEntityExceptionHandler`
+    (na fase 7, o record `ApiError` deu lugar ao `ProblemDetail` da RFC 9457)
   - Unicidade em duas camadas: checagem no service e captura de `DataIntegrityViolationException` → `409`
   - `ObjectOptimisticLockingFailureException` → `409`
   - Erro inesperado → `500` com mensagem genérica (detalhe só no log)
@@ -117,12 +120,14 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
 - **Pronto quando:** `mvn verify` passa. **Aqui termina o escopo obrigatório.**
 
 ### Fase 7 — Pronto para produção (extras)
-- PostgreSQL + Flyway (`db/migration`), perfil `prod`
-- Testcontainers nos testes de integração
-- Dockerfile multi-stage e `docker-compose.yml`
-- GitHub Actions (build, testes, cobertura) e badges
-- Erros no padrão RFC 9457
-- Observabilidade: Micrometer, logs JSON e correlation id
+- [x] PostgreSQL + Flyway (`db/migration`, `ddl-auto: validate`), perfil `prod` com o banco via `DB_URL`,
+  `DB_USERNAME` e `DB_PASSWORD`
+- [x] Testcontainers nos testes de repositório e integração (`support/PostgresContainerConfig`)
+- [x] Dockerfile multi-stage e `docker-compose.yml`
+- [x] GitHub Actions (build, testes, cobertura, `docker build`) e badges
+- [x] Erros no padrão RFC 9457: um `ProblemType` por problema, documentado em `docs/problems.md`
+- [x] Observabilidade: Micrometer + Prometheus (`/actuator/prometheus`, métricas `pix.keys.*` em `PixKeyMetrics`),
+  logs JSON (ECS) no `prod` e correlation id via MDC (`CorrelationIdFilter`, header `X-Correlation-Id`)
 
 ### Fase 8 — Evolução de domínio (extras)
 - `Idempotency-Key` no `POST`
@@ -144,6 +149,7 @@ pix-key-api/
 ├── Dockerfile                    (fase 7)
 ├── docker-compose.yml            (fase 7)
 ├── .github/workflows/ci.yml      (fase 7)
+├── docs/problems.md              (fase 7, tipos de problema da RFC 9457)
 ├── docs/adr/                     (opcional)
 └── src/
     ├── main/
@@ -155,22 +161,25 @@ pix-key-api/
     │   │   ├── repository/       PixKeyRepository
     │   │   ├── entity/           PixKey
     │   │   ├── enums/            PixKeyType, PixKeyStatus
-    │   │   ├── dto/              CreatePixKeyRequest, PixKeyResponse, ErrorResponse
+    │   │   ├── dto/              CreatePixKeyRequest, PixKeyResponse
     │   │   ├── mapper/           PixKeyMapper
     │   │   ├── validation/       @ValidPixKey, PixKeyValidator, CpfValidator, KeyNormalizer
-    │   │   └── exception/        exceções de domínio + GlobalExceptionHandler
+    │   │   ├── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, FieldViolation
+    │   │   └── observability/    CorrelationIdFilter, PixKeyMetrics
     │   └── resources/
     │       ├── application.yml
     │       ├── application-dev.yml
-    │       └── db/migration/     (fase 7, Flyway)
+    │       ├── application-prod.yml
+    │       └── db/migration/     V1__create_pix_keys.sql (Flyway)
     └── test/java/br/com/pixkeys/
         ├── entity/               testes unitários da entidade
         ├── validation/           testes dos validadores
         ├── mapper/
         ├── service/              Mockito
-        ├── repository/           @DataJpaTest
+        ├── repository/           @DataJpaTest + PostgreSQL (Testcontainers)
         ├── controller/           @WebMvcTest
-        └── integration/          @SpringBootTest
+        ├── integration/          @SpringBootTest (fluxo completo, configuração e perfis)
+        └── support/              PixKeyTestFactory, PostgresContainerConfig
 ```
 
 **Dependências entre camadas (sempre para baixo):**
@@ -180,39 +189,41 @@ pix-key-api/
 
 ## 6. Comandos
 
-Pré-requisitos: JDK 21 e Maven 3.9+.
+Pré-requisitos: JDK 21 e Docker rodando (os testes de repositório e integração usam Testcontainers).
+O Maven Wrapper (`./mvnw`, ou `mvnw.cmd` no Windows) baixa o Maven sozinho.
 
 ```bash
 # Rodar a aplicação (perfil dev, com console H2)
-mvn spring-boot:run -Dspring-boot.run.profiles=dev
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 
 # Todos os testes
-mvn test
+./mvnw test
 
 # Uma classe de teste
-mvn test -Dtest=CpfValidatorTest
+./mvnw test -Dtest=CpfValidatorTest
 
-# Um único método de teste
-mvn test -Dtest=PixKeyServiceTest#shouldRejectDuplicateKey
+# Um único método de teste (classe @Nested: Externa$Interna#metodo, entre aspas simples)
+./mvnw test -Dtest='PixKeyServiceImplTest$Create#rejectsDuplicate'
 
 # Testes + relatório de cobertura + gate de 80%
-mvn verify
+./mvnw verify
 # relatório: target/site/jacoco/index.html
 
 # Build do jar
-mvn clean package
+./mvnw clean package
 java -jar target/pix-key-api-*.jar
 
-# Fase 7
+# API (perfil prod) + PostgreSQL
 docker compose up --build
 ```
 
 | Recurso | URL |
 |---|---|
 | API | http://localhost:8080/api/v1/pix-keys |
-| Swagger UI | http://localhost:8080/swagger-ui.html |
+| Swagger UI (desligado no `prod`) | http://localhost:8080/swagger-ui.html |
 | Console H2 (dev) | http://localhost:8080/h2-console — JDBC `jdbc:h2:mem:pixdb`, usuário `sa`, senha vazia |
 | Health | http://localhost:8080/actuator/health |
+| Métricas | http://localhost:8080/actuator/prometheus |
 
 ---
 
@@ -255,6 +266,17 @@ docker compose up --build
   - O mesmo vale para proxies, gateways e ferramentas de APM/tracing que registram a URL (fase 7).
   - Ao adicionar logs, filtros ou interceptors que leiam a URI, reutilize a máscara e cubra com teste
     (veja `PixKeyControllerTest.PersonalData`, que captura o log com `OutputCaptureExtension`).
+  - Todo `ProblemDetail` precisa sair com `instance` preenchido com o path mascarado. Se ficar nulo, o
+    Spring MVC o completa com a URI original, com o valor da chave. Pelo mesmo motivo, o `detail` que o
+    Spring monta para as exceções dele é descartado (o de rota inexistente repete a URI).
+- Métricas nunca levam o valor da chave como tag (dado pessoal e cardinalidade). As métricas HTTP usam o
+  template da rota, não a URI real.
+- O correlation id só aceita UUID no header `X-Correlation-Id`: valor livre permitiria gravar dado pessoal ou
+  linhas falsas no log.
+- Testes que leem o formato do log (texto x JSON) não funcionam na suíte: o Logback é inicializado uma vez por
+  JVM. Verifique a configuração no teste e o formato real rodando a imagem.
+- O `SqlExceptionHelper` do Hibernate fica em `OFF`: ele logava a mensagem do banco, que traz o valor
+  duplicado na violação da constraint única.
 
 ### Testes
 - Padrão Arrange / Act / Assert (ou given / when / then), com AssertJ (`assertThat`), não `assertEquals`.
@@ -270,6 +292,6 @@ docker compose up --build
 
 ### Regras para o Claude
 - Leia `app.md` antes de mudar comportamento da API: ele é a fonte da verdade do contrato.
-- Trabalhe uma fase por vez, na ordem da seção 4, e rode `mvn verify` antes de considerar uma fase concluída.
+- Trabalhe uma fase por vez, na ordem da seção 4, e rode `./mvnw verify` antes de considerar uma fase concluída.
 - Não adicione dependências fora da stack sem perguntar.
 - Não faça commit nem push sem pedido explícito.

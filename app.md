@@ -23,8 +23,9 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - Consulta por ID e pelo valor da chave
 - Inativação lógica (a chave é mantida para auditoria)
 - Validação por tipo de chave (CPF com dígitos verificadores, e-mail, telefone e chave aleatória gerada pelo servidor)
-- Tratamento global de erros com contrato único de resposta
+- Tratamento global de erros no padrão RFC 9457 (Problem Details), com um tipo documentado para cada problema
 - Documentação interativa via Swagger UI
+- Observabilidade: métricas no formato Prometheus, correlation id por requisição e logs em JSON em produção
 
 ## Stack
 
@@ -54,6 +55,7 @@ mvn spring-boot:run
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
 | Health check | http://localhost:8080/actuator/health |
+| Métricas (Prometheus) | http://localhost:8080/actuator/prometheus |
 
 Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
 
@@ -121,29 +123,35 @@ O campo `inactivatedAt` só aparece depois que a chave é inativada.
 
 ## Formato de erro
 
-Todos os erros seguem o mesmo contrato:
+Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/rfc/rfc9457) e saem com `Content-Type: application/problem+json`:
 
 ```json
 {
-  "timestamp": "2026-10-12T14:03:21.512Z",
+  "type": "https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api/blob/main/docs/problems.md#validation-error",
+  "title": "Dados inválidos",
   "status": 400,
-  "error": "Bad Request",
-  "message": "Dados inválidos",
-  "path": "/api/v1/pix-keys",
+  "detail": "Um ou mais campos são inválidos. Veja 'violations'.",
+  "instance": "/api/v1/pix-keys",
+  "timestamp": "2026-10-12T14:03:21.512Z",
+  "correlationId": "9b2f4c1e-7d3a-4e8b-a1c5-2f6d8e0b4a77",
   "violations": [
     { "field": "keyValue", "message": "CPF inválido: informe 11 dígitos numéricos válidos" }
   ]
 }
 ```
 
-| Status | Quando |
-|---|---|
-| `400` | Validação, JSON malformado, enum ou UUID inválido, `sort` inválido |
-| `404` | Chave ou rota não encontrada |
-| `405` / `415` | Método HTTP ou `Content-Type` não suportado |
-| `409` | Chave duplicada, chave já inativa, conflito de concorrência |
-| `500` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
+- `type` identifica o problema e aponta para a sua documentação em [`docs/problems.md`](docs/problems.md). O cliente deve decidir pelo `type`, e não pelo texto.
+- `title` é fixo por tipo. `detail` explica a ocorrência e nunca repete o valor enviado.
+- `instance` é o caminho da requisição. Em `/by-key/{keyValue}` ele sai mascarado (`/by-key/***`), porque o valor da chave é dado pessoal.
+- `timestamp`, `correlationId` e `violations` são extensões. `correlationId` é o mesmo valor do header `X-Correlation-Id` da resposta, e `violations` só aparece em erros de validação.
 
+| Status | `type` | Quando |
+|---|---|---|
+| `400` | `validation-error`, `malformed-request`, `invalid-parameter` | Validação, JSON malformado ou campo desconhecido, enum/UUID/`sort` inválido |
+| `404` | `pix-key-not-found`, `resource-not-found` | Chave ou rota não encontrada |
+| `405` / `415` | `method-not-allowed`, `unsupported-media-type` | Método HTTP ou `Content-Type` não suportado |
+| `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification` | Chave duplicada, chave já inativa, conflito de concorrência |
+| `500` | `internal-error` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
 ## Arquitetura
 
 Arquitetura em camadas, com dependências apontando sempre para baixo:
@@ -177,7 +185,7 @@ src/main/java/br/com/pixkeys/
 - **Concorrência otimista (`@Version`).** Duas inativações simultâneas não se sobrescrevem silenciosamente, e a segunda recebe `409`.
 - **Normalização única** (minúsculas e trim) usada no cadastro e na consulta, de modo que `Ana@X.com` e `ana@x.com` são a mesma chave.
 - **Sem dado pessoal em log ou mensagem de erro.** Só `id` e tipo são logados, e o `toString()` da entidade omite o valor da chave.
-- **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato.
+- **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato RFC 9457. O campo `instance` é sempre preenchido pelo handler com o caminho mascarado: se ficasse vazio, o Spring o completaria com a URI original, que em `/by-key/` traz o valor da chave.
 - **Paginação com contrato estável** (`VIA_DTO`), e `open-in-view` desligado para não esconder consultas na camada web.
 
 ## Testes
@@ -199,9 +207,6 @@ O relatório de cobertura fica em `target/site/jacoco/index.html`.
 ## Próximos passos
 
 - Autenticação e autorização (Spring Security + JWT)
-- Migrations com Flyway e PostgreSQL no lugar do H2
+- `Idempotency-Key` no cadastro
 - Vínculo da chave com titular e conta, e limite de chaves por titular
 - Regra de recadastro de chaves inativadas após um período de carência
-- Dockerfile, `docker-compose` e pipeline de CI (build, testes e cobertura)
-- Testes de integração com Testcontainers
-- Observabilidade: métricas com Micrometer e logs estruturados com correlation id

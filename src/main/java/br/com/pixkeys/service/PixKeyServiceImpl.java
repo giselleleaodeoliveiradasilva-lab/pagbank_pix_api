@@ -8,6 +8,7 @@ import br.com.pixkeys.exception.DuplicatePixKeyException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.mapper.PixKeyMapper;
+import br.com.pixkeys.observability.PixKeyMetrics;
 import br.com.pixkeys.repository.PixKeyRepository;
 import br.com.pixkeys.validation.KeyNormalizer;
 import org.slf4j.Logger;
@@ -28,10 +29,12 @@ public class PixKeyServiceImpl implements PixKeyService {
 
     private final PixKeyRepository repository;
     private final PixKeyMapper mapper;
+    private final PixKeyMetrics metrics;
 
-    public PixKeyServiceImpl(PixKeyRepository repository, PixKeyMapper mapper) {
+    public PixKeyServiceImpl(PixKeyRepository repository, PixKeyMapper mapper, PixKeyMetrics metrics) {
         this.repository = repository;
         this.mapper = mapper;
+        this.metrics = metrics;
     }
 
     @Override
@@ -45,6 +48,7 @@ public class PixKeyServiceImpl implements PixKeyService {
 
         PixKey saved = persist(PixKey.create(request.keyType(), keyValue));
         log.info("Pix key created: id={}, type={}", saved.getId(), saved.getKeyType());
+        metrics.keyCreated(saved.getKeyType());
         return mapper.toResponse(saved);
     }
 
@@ -79,6 +83,7 @@ public class PixKeyServiceImpl implements PixKeyService {
 
         pixKey.inactivate();
         log.info("Pix key inactivated: id={}", id);
+        metrics.keyInactivated(pixKey.getKeyType());
         return mapper.toResponse(pixKey);
     }
 

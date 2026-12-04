@@ -46,7 +46,7 @@ class ApplicationConfigurationTest {
     }
 
     @Test
-    @DisplayName("actuator: só health e info ficam expostos")
+    @DisplayName("actuator: só health, info e prometheus ficam expostos (env e beans, não)")
     void onlyHealthAndInfoAreExposed() throws Exception {
         mockMvc.perform(get("/actuator/info")).andExpect(status().isOk());
         mockMvc.perform(get("/actuator/env")).andExpect(status().isNotFound());

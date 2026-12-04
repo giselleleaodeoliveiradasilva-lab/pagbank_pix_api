@@ -61,6 +61,8 @@ class PixKeyControllerTest {
 
     private static final String BASE = "/api/v1/pix-keys";
     private static final String MASKED_BY_KEY_PATH = BASE + "/by-key/***";
+    private static final String PROBLEMS =
+            "https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api/blob/main/docs/problems.md#";
     private static final Instant CREATED_AT = Instant.parse("2026-10-12T10:00:00Z");
 
     @Autowired
@@ -121,9 +123,11 @@ class PixKeyControllerTest {
                             .content("""
                                     {"keyType":"CPF","keyValue":"11111111111"}"""))
                     .andExpect(status().isBadRequest())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "validation-error"))
+                    .andExpect(jsonPath("$.title").value("Dados inválidos"))
                     .andExpect(jsonPath("$.status").value(400))
-                    .andExpect(jsonPath("$.message").value("Dados inválidos"))
-                    .andExpect(jsonPath("$.path").value(BASE))
+                    .andExpect(jsonPath("$.instance").value(BASE))
                     .andExpect(jsonPath("$.violations[0].field").value("keyValue"))
                     .andExpect(jsonPath("$.violations[0].message", containsString("CPF inválido")));
 
@@ -150,7 +154,7 @@ class PixKeyControllerTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{keyType: CPF"))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value("Corpo da requisição ausente ou malformado"));
+                    .andExpect(jsonPath("$.detail").value("Corpo da requisição ausente ou malformado"));
         }
 
         @Test
@@ -158,7 +162,7 @@ class PixKeyControllerTest {
         void rejectsMissingBody() throws Exception {
             mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value("Corpo da requisição ausente ou malformado"));
+                    .andExpect(jsonPath("$.detail").value("Corpo da requisição ausente ou malformado"));
         }
 
         @Test
@@ -169,8 +173,8 @@ class PixKeyControllerTest {
                             .content("""
                                     {"keyType":"FOO","keyValue":"x"}"""))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("keyType")))
-                    .andExpect(jsonPath("$.message", containsString("EMAIL")));
+                    .andExpect(jsonPath("$.detail", containsString("keyType")))
+                    .andExpect(jsonPath("$.detail", containsString("EMAIL")));
         }
 
         @Test
@@ -181,7 +185,7 @@ class PixKeyControllerTest {
                             .content("""
                                     {"keyType":"CPF","keyValue":"52998224725","admin":true}"""))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("admin")));
+                    .andExpect(jsonPath("$.detail", containsString("admin")));
         }
 
         @Test
@@ -194,8 +198,9 @@ class PixKeyControllerTest {
                             .content("""
                                     {"keyType":"CPF","keyValue":"52998224725"}"""))
                     .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.error").value("Conflict"))
-                    .andExpect(jsonPath("$.message", containsString("Já existe")));
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "duplicate-pix-key"))
+                    .andExpect(jsonPath("$.title").value("Chave PIX já cadastrada"))
+                    .andExpect(jsonPath("$.detail", containsString("Já existe")));
         }
 
         @Test
@@ -203,7 +208,7 @@ class PixKeyControllerTest {
         void unsupportedMediaType() throws Exception {
             mockMvc.perform(post(BASE).contentType(MediaType.TEXT_PLAIN).content("x"))
                     .andExpect(status().isUnsupportedMediaType())
-                    .andExpect(jsonPath("$.message", containsString("application/json")));
+                    .andExpect(jsonPath("$.detail", containsString("application/json")));
         }
     }
 
@@ -250,7 +255,7 @@ class PixKeyControllerTest {
         void rejectsInvalidStatus() throws Exception {
             mockMvc.perform(get(BASE).param("status", "XYZ"))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("'status'")));
+                    .andExpect(jsonPath("$.detail", containsString("'status'")));
 
             verifyNoInteractions(service);
         }
@@ -292,8 +297,8 @@ class PixKeyControllerTest {
             mockMvc.perform(get(BASE + "/{id}", id))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.status").value(404))
-                    .andExpect(jsonPath("$.message", containsString(id.toString())))
-                    .andExpect(jsonPath("$.path").value(BASE + "/" + id));
+                    .andExpect(jsonPath("$.detail", containsString(id.toString())))
+                    .andExpect(jsonPath("$.instance").value(BASE + "/" + id));
         }
 
         @Test
@@ -301,7 +306,7 @@ class PixKeyControllerTest {
         void invalidUuid() throws Exception {
             mockMvc.perform(get(BASE + "/nao-e-uuid"))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message", containsString("'id'")));
+                    .andExpect(jsonPath("$.detail", containsString("'id'")));
 
             verifyNoInteractions(service);
         }
@@ -337,7 +342,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(BASE + "/by-key/" + VALID_CPF))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString(VALID_CPF))));
+                    .andExpect(jsonPath("$.detail", org.hamcrest.Matchers.not(containsString(VALID_CPF))));
         }
     }
 
@@ -366,7 +371,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
                     .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.message", containsString("já está inativa")));
+                    .andExpect(jsonPath("$.detail", containsString("já está inativa")));
         }
 
         @Test
@@ -387,7 +392,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
                     .andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.message", containsString("alterada por outra requisição")));
+                    .andExpect(jsonPath("$.detail", containsString("alterada por outra requisição")));
         }
     }
 
@@ -403,8 +408,8 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(BASE + "/{id}", id))
                     .andExpect(status().isInternalServerError())
-                    .andExpect(jsonPath("$.message", containsString("Erro interno inesperado")))
-                    .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString("senha"))));
+                    .andExpect(jsonPath("$.detail", containsString("Erro interno inesperado")))
+                    .andExpect(jsonPath("$.detail", org.hamcrest.Matchers.not(containsString("senha"))));
         }
 
         @Test
@@ -415,25 +420,72 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(BASE + "/{id}", id))
                     .andExpect(status().isUnprocessableEntity())
-                    .andExpect(jsonPath("$.message").value("regra nova violada"));
+                    .andExpect(jsonPath("$.detail").value("regra nova violada"));
         }
 
         @Test
-        @DisplayName("405: método não suportado sai no formato ApiError")
+        @DisplayName("405: método não suportado sai no formato Problem Details")
         void methodNotAllowed() throws Exception {
             mockMvc.perform(delete(BASE + "/{id}", UUID.randomUUID()))
                     .andExpect(status().isMethodNotAllowed())
                     .andExpect(jsonPath("$.status").value(405))
-                    .andExpect(jsonPath("$.message", containsString("Método HTTP")));
+                    .andExpect(jsonPath("$.detail", containsString("Método HTTP")));
         }
 
         @Test
-        @DisplayName("404: rota inexistente sai no formato ApiError")
+        @DisplayName("404: rota inexistente sai no formato Problem Details")
         void unknownRoute() throws Exception {
             mockMvc.perform(get("/api/v1/rota-inexistente"))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.message").value("Recurso não encontrado"))
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "resource-not-found"))
+                    .andExpect(jsonPath("$.title").value("Recurso não encontrado"))
                     .andExpect(jsonPath("$.timestamp").exists());
+        }
+
+        @Test
+        @DisplayName("RFC 9457: type, title, status, detail, instance e timestamp, em application/problem+json")
+        void problemDetailsContract() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.inactivate(id)).thenThrow(new PixKeyAlreadyInactiveException(id));
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id).accept(MediaType.APPLICATION_JSON))
+                    .andExpect(status().isConflict())
+                    .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "pix-key-already-inactive"))
+                    .andExpect(jsonPath("$.title").value("Chave PIX já inativa"))
+                    .andExpect(jsonPath("$.status").value(409))
+                    .andExpect(jsonPath("$.detail", containsString("já está inativa")))
+                    .andExpect(jsonPath("$.instance").value(BASE + "/" + id + "/inactivate"))
+                    .andExpect(jsonPath("$.timestamp").exists())
+                    .andExpect(jsonPath("$.violations").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("405: mantém o header Allow ao responder com Problem Details")
+        void methodNotAllowedKeepsAllowHeader() throws Exception {
+            mockMvc.perform(delete(BASE + "/{id}", UUID.randomUUID()))
+                    .andExpect(status().isMethodNotAllowed())
+                    .andExpect(header().exists("Allow"))
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "method-not-allowed"));
+        }
+
+        @ParameterizedTest(name = "{0} tem type próprio")
+        @DisplayName("cada conflito 409 tem um type diferente, para o cliente distinguir sem ler o texto")
+        @CsvSource({"duplicate, duplicate-pix-key", "inactive, pix-key-already-inactive",
+                "concurrency, concurrent-modification"})
+        void conflictsHaveDistinctTypes(String scenario, String slug) throws Exception {
+            UUID id = UUID.randomUUID();
+            RuntimeException ex = switch (scenario) {
+                case "duplicate" -> new DuplicatePixKeyException();
+                case "inactive" -> new PixKeyAlreadyInactiveException(id);
+                default -> new ObjectOptimisticLockingFailureException(PixKey.class, id);
+            };
+            when(service.inactivate(id)).thenThrow(ex);
+
+            mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + slug));
         }
     }
 
@@ -448,7 +500,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(URI.create(BASE + "/by-key/" + keyValue)))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(jsonPath("$.instance").value(MASKED_BY_KEY_PATH))
                     .andExpect(content().string(not(containsString(keyValue))));
 
             assertThat(output.getAll())
@@ -463,7 +515,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(URI.create(BASE + "/by-key/%2B5521987654321")))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(jsonPath("$.instance").value(MASKED_BY_KEY_PATH))
                     .andExpect(content().string(not(containsString("5521987654321"))));
 
             assertThat(output.getAll()).doesNotContain("5521987654321");
@@ -476,7 +528,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(BASE + "/by-key/" + VALID_CPF))
                     .andExpect(status().isInternalServerError())
-                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(jsonPath("$.instance").value(MASKED_BY_KEY_PATH))
                     .andExpect(content().string(not(containsString(VALID_CPF))));
 
             assertThat(output.getAll())
@@ -489,10 +541,23 @@ class PixKeyControllerTest {
         void unknownRouteUnderByKeyMasksValue(CapturedOutput output) throws Exception {
             mockMvc.perform(get(BASE + "/by-key/ana@exemplo.com/extra"))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.path").value(MASKED_BY_KEY_PATH))
+                    .andExpect(jsonPath("$.instance").value(MASKED_BY_KEY_PATH))
                     .andExpect(content().string(not(containsString("ana@exemplo.com"))));
 
             assertThat(output.getAll()).doesNotContain("ana@exemplo.com");
+        }
+
+        @Test
+        @DisplayName("400 de validação por e-mail: as violations não repetem o valor enviado")
+        void validationViolationsDoNotEchoValue() throws Exception {
+            String invalidEmail = "ana.sem.arroba.exemplo.com";
+
+            mockMvc.perform(post(BASE)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"keyType\":\"EMAIL\",\"keyValue\":\"" + invalidEmail + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.violations[0].field").value("keyValue"))
+                    .andExpect(content().string(not(containsString(invalidEmail))));
         }
 
         @Test
@@ -503,7 +568,7 @@ class PixKeyControllerTest {
 
             mockMvc.perform(get(BASE + "/{id}", id))
                     .andExpect(status().isNotFound())
-                    .andExpect(jsonPath("$.path").value(BASE + "/" + id));
+                    .andExpect(jsonPath("$.instance").value(BASE + "/" + id));
         }
     }
 }
