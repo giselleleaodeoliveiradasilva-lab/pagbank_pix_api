@@ -3,6 +3,7 @@ package br.com.pixkeys.controller;
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.enums.PixKeyStatus;
+import br.com.pixkeys.service.CreatePixKeyResult;
 import br.com.pixkeys.service.PixKeyService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -33,6 +35,9 @@ import java.util.UUID;
 @Tag(name = "Chaves PIX", description = "Cadastro, consulta e inativação de chaves PIX")
 public class PixKeyController {
 
+    public static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+    public static final String IDEMPOTENT_REPLAYED_HEADER = "Idempotent-Replayed";
+
     private final PixKeyService service;
 
     public PixKeyController(PixKeyService service) {
@@ -41,19 +46,30 @@ public class PixKeyController {
 
     @PostMapping
     @Operation(summary = "Cria uma chave PIX",
-            description = "Para o tipo RANDOM, omita keyValue: o servidor gera o UUID.")
-    @ApiResponse(responseCode = "201", description = "Chave criada")
-    @ApiResponse(responseCode = "400", description = "Dados inválidos")
-    @ApiResponse(responseCode = "409", description = "Chave já cadastrada")
-    public ResponseEntity<PixKeyResponse> create(@Valid @RequestBody CreatePixKeyRequest request) {
-        PixKeyResponse created = service.create(request);
+            description = "Para o tipo RANDOM, omita keyValue: o servidor gera o UUID. Envie um Idempotency-Key "
+                    + "(UUID) para poder repetir o pedido com segurança: a repetição devolve a mesma chave, com o "
+                    + "header " + IDEMPOTENT_REPLAYED_HEADER + ": true, sem cadastrar de novo.")
+    @ApiResponse(responseCode = "201", description = "Chave criada (ou cadastro original repetido)")
+    @ApiResponse(responseCode = "400", description = "Dados inválidos ou Idempotency-Key fora do formato UUID")
+    @ApiResponse(responseCode = "409", description = "Chave já cadastrada, ou pedido com a mesma Idempotency-Key "
+            + "em processamento")
+    @ApiResponse(responseCode = "422", description = "Idempotency-Key já usada com outro conteúdo")
+    public ResponseEntity<PixKeyResponse> create(
+            @Parameter(description = "UUID gerado pelo cliente para tornar o cadastro idempotente por 24 horas")
+            @RequestHeader(name = IDEMPOTENCY_KEY_HEADER, required = false) UUID idempotencyKey,
+            @Valid @RequestBody CreatePixKeyRequest request) {
+        CreatePixKeyResult result = service.create(request, idempotencyKey);
 
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
-                .buildAndExpand(created.id())
+                .buildAndExpand(result.key().id())
                 .toUri();
 
-        return ResponseEntity.created(location).body(created);
+        ResponseEntity.BodyBuilder response = ResponseEntity.created(location);
+        if (result.replayed()) {
+            response.header(IDEMPOTENT_REPLAYED_HEADER, "true");
+        }
+        return response.body(result.key());
     }
 
     @GetMapping

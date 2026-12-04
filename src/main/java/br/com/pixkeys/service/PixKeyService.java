@@ -10,7 +10,11 @@ import java.util.UUID;
 
 public interface PixKeyService {
 
-    PixKeyResponse create(CreatePixKeyRequest request);
+    /**
+     * @param idempotencyKey opcional; se a mesma chave já criou esta chave PIX, nada é criado e o resultado
+     *                       vem com {@code replayed = true}
+     */
+    CreatePixKeyResult create(CreatePixKeyRequest request, UUID idempotencyKey);
 
     /** @param status filtro opcional; {@code null} retorna todas as chaves */
     Page<PixKeyResponse> findAll(PixKeyStatus status, Pageable pageable);

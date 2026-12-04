@@ -2,9 +2,11 @@ package br.com.pixkeys.service;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
 import br.com.pixkeys.dto.response.PixKeyResponse;
+import br.com.pixkeys.entity.IdempotencyKey;
 import br.com.pixkeys.entity.PixKey;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.exception.DuplicatePixKeyException;
+import br.com.pixkeys.exception.IdempotencyKeyReusedException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.mapper.PixKeyMapper;
@@ -19,6 +21,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -30,26 +33,42 @@ public class PixKeyServiceImpl implements PixKeyService {
     private final PixKeyRepository repository;
     private final PixKeyMapper mapper;
     private final PixKeyMetrics metrics;
+    private final IdempotencyService idempotency;
 
-    public PixKeyServiceImpl(PixKeyRepository repository, PixKeyMapper mapper, PixKeyMetrics metrics) {
+    public PixKeyServiceImpl(PixKeyRepository repository,
+                             PixKeyMapper mapper,
+                             PixKeyMetrics metrics,
+                             IdempotencyService idempotency) {
         this.repository = repository;
         this.mapper = mapper;
         this.metrics = metrics;
+        this.idempotency = idempotency;
     }
 
     @Override
     @Transactional
-    public PixKeyResponse create(CreatePixKeyRequest request) {
+    public CreatePixKeyResult create(CreatePixKeyRequest request, UUID idempotencyKey) {
+        if (idempotencyKey != null) {
+            Optional<UUID> previous = idempotency.findPixKeyId(idempotencyKey);
+            if (previous.isPresent()) {
+                return replay(request, previous.get());
+            }
+        }
+
         String keyValue = resolveKeyValue(request);
 
         if (repository.existsByKeyValue(keyValue)) {
             throw new DuplicatePixKeyException();
         }
 
+        IdempotencyKey reservation = (idempotencyKey != null) ? idempotency.reserve(idempotencyKey) : null;
         PixKey saved = persist(PixKey.create(request.keyType(), keyValue));
+        if (reservation != null) {
+            reservation.complete(saved.getId());
+        }
         log.info("Pix key created: id={}, type={}", saved.getId(), saved.getKeyType());
         metrics.keyCreated(saved.getKeyType());
-        return mapper.toResponse(saved);
+        return new CreatePixKeyResult(mapper.toResponse(saved), false);
     }
 
     @Override
@@ -88,6 +107,29 @@ public class PixKeyServiceImpl implements PixKeyService {
     }
 
     // ===== Métodos privados =====
+
+    /**
+     * A Idempotency-Key já criou uma chave: devolve essa chave se o pedido for o mesmo. O pedido é comparado com a
+     * própria chave PIX (tipo e valor normalizado), e não com uma cópia do corpo original, que traria dado pessoal.
+     */
+    private CreatePixKeyResult replay(CreatePixKeyRequest request, UUID pixKeyId) {
+        PixKey existing = getByIdOrThrow(pixKeyId);
+        if (!isSameRequest(request, existing)) {
+            throw new IdempotencyKeyReusedException();
+        }
+        log.info("Pix key creation replayed: id={}, type={}", existing.getId(), existing.getKeyType());
+        metrics.creationReplayed();
+        return new CreatePixKeyResult(mapper.toResponse(existing), true);
+    }
+
+    /** RANDOM não tem valor no pedido: basta o tipo. Nos demais, o valor normalizado também precisa bater. */
+    private static boolean isSameRequest(CreatePixKeyRequest request, PixKey existing) {
+        if (request.keyType() != existing.getKeyType()) {
+            return false;
+        }
+        return !request.keyType().isValueProvidedByClient()
+                || KeyNormalizer.normalize(request.keyValue()).equals(existing.getKeyValue());
+    }
 
     private PixKey getByIdOrThrow(UUID id) {
         return repository.findById(id)

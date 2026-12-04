@@ -14,6 +14,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - [Como executar](#como-executar)
 - [Endpoints](#endpoints)
 - [Exemplos de uso](#exemplos-de-uso)
+- [Idempotência](#idempotência)
 - [Regras de negócio](#regras-de-negócio)
 - [Formato de erro](#formato-de-erro)
 - [Arquitetura](#arquitetura)
@@ -100,7 +101,7 @@ O perfil `prod` não tem credenciais padrão: sem as três variáveis, a aplica�
 
 | Método | Rota | Descrição | Sucesso |
 |---|---|---|---|
-| `POST` | `/api/v1/pix-keys` | Cria uma chave | `201` + header `Location` |
+| `POST` | `/api/v1/pix-keys` | Cria uma chave (aceita `Idempotency-Key`) | `201` + header `Location` |
 | `GET` | `/api/v1/pix-keys` | Lista chaves (paginado, filtro `status`) | `200` |
 | `GET` | `/api/v1/pix-keys/{id}` | Busca por ID | `200` |
 | `GET` | `/api/v1/pix-keys/by-key/{keyValue}` | Busca pelo valor da chave | `200` |
@@ -145,7 +146,28 @@ Exemplo de resposta de uma chave:
 
 O campo `inactivatedAt` só aparece depois que a chave é inativada.
 
-## Regras de negócio
+## Idempotência
+
+Uma falha de rede no meio do `POST` deixa o cliente sem saber se a chave foi criada. Para repetir o pedido com segurança, envie um UUID gerado pelo cliente no header `Idempotency-Key`:
+
+```bash
+curl -i -X POST localhost:8080/api/v1/pix-keys \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: 6f1b2c9e-3d4a-4b8f-9a71-2e5c8d0f4a13" \
+  -d '{"keyType":"CPF","keyValue":"52998224725"}'
+```
+
+| Situação | Resposta |
+|---|---|
+| Primeira vez | `201`, chave criada |
+| Mesma `Idempotency-Key` e mesmo conteúdo | `201` com a mesma chave, o mesmo `Location` e o header `Idempotent-Replayed: true`. Nada é criado de novo |
+| Mesma `Idempotency-Key` com outro conteúdo | `422` `idempotency-key-reused` |
+| Mesma `Idempotency-Key` enquanto o primeiro pedido ainda está sendo gravado | `409` `idempotency-key-in-progress`: repita em instantes para receber o replay |
+| Valor fora do formato UUID | `400` `invalid-parameter` |
+
+- "Mesmo conteúdo" é comparado depois da normalização: `Ana@X.com` repete `ana@x.com`. Em `RANDOM`, basta o tipo, e o replay devolve o mesmo UUID gerado na primeira vez.
+- A `Idempotency-Key` vale por 24 horas (`pixkeys.idempotency.ttl`). Depois disso pode ser reutilizada, e uma limpeza agendada (`pixkeys.idempotency.purge-interval`, a cada hora) apaga os registros vencidos.
+- Sem o header, o comportamento é o de sempre: repetir o cadastro devolve `409` `duplicate-pix-key`.
 
 | Tipo | Formato aceito | Observação |
 |---|---|---|
@@ -155,6 +177,7 @@ O campo `inactivatedAt` só aparece depois que a chave é inativada.
 | `RANDOM` | Não informar o valor | O servidor gera um UUID |
 
 - O valor da chave é **único**: tentar cadastrá-lo de novo retorna `409`.
+- O cadastro pode ser repetido com segurança enviando o header `Idempotency-Key` (veja [Idempotência](#idempotência)).
 - A chave nunca é alterada nem apagada. Ela só pode ser **inativada**, e inativar uma chave já inativa retorna `409`.
 - Uma chave inativada continua ocupando o valor, ou seja, não pode ser recadastrada nesta versão.
 
@@ -184,10 +207,11 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 
 | Status | `type` | Quando |
 |---|---|---|
-| `400` | `validation-error`, `malformed-request`, `invalid-parameter` | Validação, JSON malformado ou campo desconhecido, enum/UUID/`sort` inválido |
+| `400` | `validation-error`, `malformed-request`, `invalid-parameter` | Validação, JSON malformado ou campo desconhecido, enum/UUID/`sort`/`Idempotency-Key` inválido |
 | `404` | `pix-key-not-found`, `resource-not-found` | Chave ou rota não encontrada |
 | `405` / `415` | `method-not-allowed`, `unsupported-media-type` | Método HTTP ou `Content-Type` não suportado |
-| `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification` | Chave duplicada, chave já inativa, conflito de concorrência |
+| `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification`, `idempotency-key-in-progress` | Chave duplicada, chave já inativa, conflito de concorrência, cadastro com a mesma `Idempotency-Key` em andamento |
+| `422` | `idempotency-key-reused` | `Idempotency-Key` já usada com outro conteúdo |
 | `500` | `internal-error` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
 ## Arquitetura
 
@@ -220,6 +244,7 @@ src/main/java/br/com/pixkeys/
 - **Validação a nível de classe.** `keyValue` só faz sentido junto com `keyType`, então um único `@ValidPixKey` cruza os dois campos e reporta o erro no campo certo.
 - **Unicidade em duas camadas.** O Service checa antes para dar uma resposta rápida e clara, e a constraint única do banco cobre a condição de corrida entre requisições simultâneas.
 - **Concorrência otimista (`@Version`).** Duas inativações simultâneas não se sobrescrevem silenciosamente, e a segunda recebe `409`.
+- **Idempotência sem guardar o corpo.** A `Idempotency-Key` aponta para a chave PIX criada, e a repetição é comparada com a própria chave (tipo e valor normalizado). Nenhuma cópia do pedido, que teria CPF, e-mail ou telefone, fica guardada. A chave é reservada antes do cadastro, então duas requisições simultâneas nunca criam duas chaves.
 - **Normalização única** (minúsculas e trim) usada no cadastro e na consulta, de modo que `Ana@X.com` e `ana@x.com` são a mesma chave.
 - **Sem dado pessoal em log ou mensagem de erro.** Só `id` e tipo são logados, e o `toString()` da entidade omite o valor da chave. O log do Hibernate que repassaria a mensagem do banco numa violação de unicidade (com o valor duplicado) fica desligado.
 - **Schema versionado com Flyway.** O Hibernate roda com `ddl-auto: validate`: ele não cria nada, só confere se as entidades batem com as migrations.
@@ -274,6 +299,7 @@ INFO ... [3f6c1c1e-6a52-4f0b-9e57-0d3b5d6f2a11] b.c.pixkeys.service.PixKeyServic
 |---|---|---|---|
 | `pix_keys_registrations_total` | contador | `type` | Chaves cadastradas, por tipo |
 | `pix_keys_inactivations_total` | contador | `type` | Chaves inativadas, por tipo |
+| `pix_keys_idempotent_replays_total` | contador | | Cadastros repetidos com a mesma `Idempotency-Key`, que não criaram chave nova |
 | `http_server_requests_seconds` | timer | `method`, `uri`, `status`, `outcome` | Latência e volume por rota |
 | `jvm_*`, `hikaricp_*`, `process_*` | vários | | JVM, pool de conexões e processo |
 
@@ -282,6 +308,5 @@ O valor da chave nunca vira tag. As métricas HTTP usam o template da rota (`/ap
 ## Próximos passos
 
 - Autenticação e autorização (Spring Security + JWT)
-- `Idempotency-Key` no cadastro
 - Vínculo da chave com titular e conta, e limite de chaves por titular
 - Regra de recadastro de chaves inativadas após um período de carência

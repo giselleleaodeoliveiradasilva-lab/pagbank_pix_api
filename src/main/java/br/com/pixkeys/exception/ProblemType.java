@@ -20,6 +20,8 @@ public enum ProblemType {
     DUPLICATE_PIX_KEY("duplicate-pix-key", "Chave PIX já cadastrada"),
     PIX_KEY_ALREADY_INACTIVE("pix-key-already-inactive", "Chave PIX já inativa"),
     CONCURRENT_MODIFICATION("concurrent-modification", "Conflito de concorrência"),
+    IDEMPOTENCY_KEY_IN_PROGRESS("idempotency-key-in-progress", "Idempotency-Key em processamento"),
+    IDEMPOTENCY_KEY_REUSED("idempotency-key-reused", "Idempotency-Key reutilizada"),
     BUSINESS_RULE_VIOLATION("business-rule-violation", "Regra de negócio violada"),
     INVALID_REQUEST("invalid-request", "Requisição inválida"),
     INTERNAL_ERROR("internal-error", "Erro interno");

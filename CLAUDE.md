@@ -130,7 +130,8 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
   logs JSON (ECS) no `prod` e correlation id via MDC (`CorrelationIdFilter`, header `X-Correlation-Id`)
 
 ### Fase 8 — Evolução de domínio (extras)
-- `Idempotency-Key` no `POST`
+- [x] `Idempotency-Key` no `POST` (`IdempotencyService`, tabela `idempotency_keys` na V2, validade de 24 h e limpeza
+  agendada; replay com `Idempotent-Replayed: true`, `422` para conteúdo diferente e `409` para pedido concorrente)
 - Titular e conta, limite de chaves por titular e tipo `CNPJ`
 - Recadastro de chave inativada após o período de carência
 - Trilha de auditoria
@@ -170,7 +171,7 @@ pix-key-api/
     │       ├── application.yml
     │       ├── application-dev.yml
     │       ├── application-prod.yml
-    │       └── db/migration/     V1__create_pix_keys.sql (Flyway)
+    │       └── db/migration/     V1__create_pix_keys.sql, V2__create_idempotency_keys.sql (Flyway)
     └── test/java/br/com/pixkeys/
         ├── entity/               testes unitários da entidade
         ├── validation/           testes dos validadores
@@ -269,6 +270,8 @@ docker compose up --build
   - Todo `ProblemDetail` precisa sair com `instance` preenchido com o path mascarado. Se ficar nulo, o
     Spring MVC o completa com a URI original, com o valor da chave. Pelo mesmo motivo, o `detail` que o
     Spring monta para as exceções dele é descartado (o de rota inexistente repete a URI).
+- A `Idempotency-Key` guarda só o id da chave PIX criada, nunca o corpo do pedido: a repetição é comparada com a
+  própria chave (tipo e valor normalizado).
 - Métricas nunca levam o valor da chave como tag (dado pessoal e cardinalidade). As métricas HTTP usam o
   template da rota, não a URI real.
 - O correlation id só aceita UUID no header `X-Correlation-Id`: valor livre permitiria gravar dado pessoal ou

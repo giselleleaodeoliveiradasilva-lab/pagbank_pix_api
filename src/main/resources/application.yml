@@ -66,6 +66,13 @@ springdoc:
     path: /swagger-ui.html
     operations-sorter: method
 
+pixkeys:
+  idempotency:
+    # Por quanto tempo uma Idempotency-Key repete o cadastro original. Depois, pode ser usada de novo.
+    ttl: PT24H
+    # Intervalo da limpeza agendada dos registros vencidos.
+    purge-interval: PT1H
+
 logging:
   # Correlation id de cada requisição (CorrelationIdFilter) nas linhas de log em texto; fora de uma
   # requisição (ex.: inicialização), o "[] " vazio é removido.
