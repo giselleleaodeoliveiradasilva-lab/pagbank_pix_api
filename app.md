@@ -141,6 +141,8 @@ curl localhost:8080/api/v1/pix-keys -H "Authorization: Bearer <accessToken>"
 
 No Swagger, gere o token em `POST /dev/token`, clique em **Authorize** e cole o `accessToken`.
 
+## Idempotência
+
 Uma falha de rede no meio do `POST` deixa o cliente sem saber se a chave foi criada. Para repetir o pedido com segurança, envie um UUID gerado pelo cliente no header `Idempotency-Key`:
 
 ```bash
@@ -161,6 +163,8 @@ curl -i -X POST localhost:8080/api/v1/pix-keys \
 - "Mesmo conteúdo" é comparado depois da normalização: `Ana@X.com` repete `ana@x.com`. Em `RANDOM`, basta o tipo, e o replay devolve o mesmo UUID gerado na primeira vez.
 - A `Idempotency-Key` vale por 24 horas (`pixkeys.idempotency.ttl`). Depois disso pode ser reutilizada, e uma limpeza agendada (`pixkeys.idempotency.purge-interval`, a cada hora) apaga os registros vencidos.
 - Sem o header, o comportamento é o de sempre: repetir o cadastro devolve `409` `duplicate-pix-key`.
+
+## Regras de negócio
 
 | Tipo | Formato aceito | Observação |
 |---|---|---|
@@ -207,6 +211,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 | `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification`, `idempotency-key-in-progress` | Chave duplicada, chave já inativa, conflito de concorrência, cadastro com a mesma `Idempotency-Key` em andamento |
 | `422` | `idempotency-key-reused` | `Idempotency-Key` já usada com outro conteúdo |
 | `500` | `internal-error` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
+
 ## Arquitetura
 
 Arquitetura em camadas, com dependências apontando sempre para baixo:
@@ -233,6 +238,8 @@ src/main/java/br/com/pixkeys/
 
 ## Decisões técnicas
 
+As decisões de arquitetura (banco, testes, erros, dados pessoais, idempotência, segurança e observabilidade) estão registradas em [`docs/adr/`](docs/adr/README.md). Decisões de código:
+
 - **Entidade sem setters.** O estado só muda por comportamento (`inactivate()`), e a criação passa por um factory method que garante que toda chave nasce ativa.
 - **DTOs como `record`.** O contrato da API é imutável e a entidade nunca é exposta.
 - **Validação a nível de classe.** `keyValue` só faz sentido junto com `keyType`, então um único `@ValidPixKey` cruza os dois campos e reporta o erro no campo certo.
@@ -247,8 +254,8 @@ src/main/java/br/com/pixkeys/
 ## Testes
 
 ```bash
-mvn test      # todos os testes
-mvn verify    # testes + relatório de cobertura + gate de 80%
+./mvnw test      # todos os testes
+./mvnw verify    # testes + relatório de cobertura + gate de 80%
 ```
 
 O relatório de cobertura fica em `target/site/jacoco/index.html`.
@@ -262,5 +269,13 @@ O relatório de cobertura fica em `target/site/jacoco/index.html`.
 
 ## Próximos passos
 
-- Vínculo da chave com titular e conta, e limite de chaves por titular
-- Regra de recadastro de chaves inativadas após um período de carência
+Itens opcionais, fora do escopo entregue (detalhados no README):
+
+- Titular e conta, limite de chaves por titular e tipo `CNPJ`
+- Recadastro de chaves inativadas após um período de carência
+- Trilha de auditoria
+- Rate limiting no `/by-key/`
+- Mascaramento do valor da chave nas listagens
+- ArchUnit e PIT (teste de mutação)
+- Tokens RS256 com JWKS, ao integrar com um provedor de identidade real
+- Collection `.http`, exemplos `@ExampleObject` no Swagger e deploy público
