@@ -58,4 +58,14 @@ class PixKeyTest {
 
         assertThat(key.toString()).doesNotContain(VALID_CPF);
     }
-}
+
+    @Test
+    @DisplayName("datas em microssegundos, a precisão do banco: a resposta do cadastro bate com as leituras seguintes")
+    void timestampsHaveDatabasePrecision() {
+        PixKey key = PixKey.create(PixKeyType.CPF, VALID_CPF);
+        key.onCreate();
+        key.inactivate();
+
+        assertThat(key.getCreatedAt().getNano() % 1_000).isZero();
+        assertThat(key.getInactivatedAt().getNano() % 1_000).isZero();
+    }}

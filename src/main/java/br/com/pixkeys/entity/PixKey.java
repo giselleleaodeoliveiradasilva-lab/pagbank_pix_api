@@ -15,6 +15,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.UUID;
 import jakarta.persistence.Version;
@@ -72,7 +73,7 @@ public class PixKey {
 
     @PrePersist
     void onCreate() {
-        this.createdAt = Instant.now();
+        this.createdAt = now();
     }
 
     // ===== Comportamento de domínio =====
@@ -90,7 +91,7 @@ public class PixKey {
             throw new IllegalStateException("Pix key is already inactive");
         }
         this.status = PixKeyStatus.INACTIVE;
-        this.inactivatedAt = Instant.now();
+        this.inactivatedAt = now();
     }
 
     // ===== Getters (sem setters: estado só muda via comportamento) =====
@@ -137,4 +138,11 @@ public class PixKey {
     public String toString() {
         return "PixKey{id=" + id + ", keyType=" + keyType + ", status=" + status + "}";
     }
-}
+
+    /**
+     * Truncado em microssegundos, a precisão da coluna TIMESTAMP(6): sem isso, a resposta do cadastro (com os
+     * nanossegundos do relógio) divergiria de toda leitura posterior da mesma chave.
+     */
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
+    }}
