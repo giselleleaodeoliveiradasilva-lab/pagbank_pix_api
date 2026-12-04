@@ -1,6 +1,5 @@
 package br.com.pixkeys.exception;
 
-import br.com.pixkeys.exception.ApiError.FieldViolation;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import org.slf4j.Logger;
@@ -10,6 +9,8 @@ import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.lang.Nullable;
@@ -22,15 +23,18 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Ponto único de tradução de exceções em respostas HTTP.
+ * Ponto único de tradução de exceções em respostas HTTP, no formato RFC 9457 (application/problem+json).
  * Estende ResponseEntityExceptionHandler para que as exceções do próprio Spring MVC
- * (404 de rota, 405, 415...) também saiam no formato {@link ApiError}.
+ * (404 de rota, 405, 415...) também saiam como {@link ProblemDetail}.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
@@ -39,27 +43,35 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     /**
      * Em /by-key/{keyValue} a URI carrega CPF, e-mail ou telefone. Tudo depois de /by-key/ é mascarado
-     * (inclusive rotas inexistentes abaixo dele), já que o path vai para o log e para o corpo do erro.
+     * (inclusive rotas inexistentes abaixo dele), já que o path vai para o log e para o campo instance.
      */
     private static final Pattern KEY_VALUE_IN_PATH = Pattern.compile("(/by-key/).+");
     private static final String MASKED_KEY_VALUE = "$1***";
+
+    /** Usado só se o path mascarado não formar uma URI válida; nunca carrega o path original. */
+    private static final URI UNKNOWN_INSTANCE = URI.create("/");
 
     // ===== Regras de negócio =====
 
     @ExceptionHandler(PixKeyNotFoundException.class)
     public ResponseEntity<Object> handleNotFound(PixKeyNotFoundException ex, WebRequest request) {
-        return respond(HttpStatus.NOT_FOUND, ex.getMessage(), request, null);
+        return problem(HttpStatus.NOT_FOUND, ProblemType.PIX_KEY_NOT_FOUND, ex.getMessage(), request);
     }
 
-    @ExceptionHandler({DuplicatePixKeyException.class, PixKeyAlreadyInactiveException.class})
-    public ResponseEntity<Object> handleConflict(BusinessException ex, WebRequest request) {
-        return respond(HttpStatus.CONFLICT, ex.getMessage(), request, null);
+    @ExceptionHandler(DuplicatePixKeyException.class)
+    public ResponseEntity<Object> handleDuplicate(DuplicatePixKeyException ex, WebRequest request) {
+        return problem(HttpStatus.CONFLICT, ProblemType.DUPLICATE_PIX_KEY, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(PixKeyAlreadyInactiveException.class)
+    public ResponseEntity<Object> handleAlreadyInactive(PixKeyAlreadyInactiveException ex, WebRequest request) {
+        return problem(HttpStatus.CONFLICT, ProblemType.PIX_KEY_ALREADY_INACTIVE, ex.getMessage(), request);
     }
 
     /** Rede de segurança: uma nova BusinessException nunca vira 500 por esquecimento. */
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<Object> handleBusiness(BusinessException ex, WebRequest request) {
-        return respond(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), request, null);
+        return problem(HttpStatus.UNPROCESSABLE_ENTITY, ProblemType.BUSINESS_RULE_VIOLATION, ex.getMessage(), request);
     }
 
     // ===== Concorrência e consulta =====
@@ -67,14 +79,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
     public ResponseEntity<Object> handleOptimisticLock(ObjectOptimisticLockingFailureException ex,
                                                        WebRequest request) {
-        return respond(HttpStatus.CONFLICT,
-                "A chave foi alterada por outra requisição. Tente novamente.", request, null);
+        return problem(HttpStatus.CONFLICT, ProblemType.CONCURRENT_MODIFICATION,
+                "A chave foi alterada por outra requisição. Tente novamente.", request);
     }
 
     @ExceptionHandler(PropertyReferenceException.class)
     public ResponseEntity<Object> handleInvalidSort(PropertyReferenceException ex, WebRequest request) {
-        return respond(HttpStatus.BAD_REQUEST,
-                "Parâmetro de ordenação inválido: '" + ex.getPropertyName() + "'", request, null);
+        return problem(HttpStatus.BAD_REQUEST, ProblemType.INVALID_PARAMETER,
+                "Parâmetro de ordenação inválido: '" + ex.getPropertyName() + "'", request);
     }
 
     // ===== Erro inesperado: nunca vaza detalhe interno =====
@@ -82,8 +94,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleUnexpected(Exception ex, WebRequest request) {
         log.error("Unexpected error on {}", path(request), ex);
-        return respond(HttpStatus.INTERNAL_SERVER_ERROR,
-                "Erro interno inesperado. Tente novamente mais tarde.", request, null);
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, ProblemType.INTERNAL_ERROR,
+                "Erro interno inesperado. Tente novamente mais tarde.", request);
     }
 
     // ===== Exceções do Spring MVC =====
@@ -100,7 +112,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                 .map(e -> new FieldViolation(e.getObjectName(), e.getDefaultMessage())))
                 .toList();
 
-        return respond(HttpStatus.BAD_REQUEST, "Dados inválidos", request, violations);
+        return problem(HttpStatus.BAD_REQUEST, ProblemType.VALIDATION_ERROR,
+                "Um ou mais campos são inválidos. Veja 'violations'.", request, violations, headers);
     }
 
     @Override
@@ -108,7 +121,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                                                   HttpHeaders headers,
                                                                   HttpStatusCode status,
                                                                   WebRequest request) {
-        return respond(HttpStatus.BAD_REQUEST, unreadableMessage(ex), request, null);
+        return problem(HttpStatus.BAD_REQUEST, ProblemType.MALFORMED_REQUEST, unreadableMessage(ex), request,
+                null, headers);
     }
 
     /** Cobre UUID inválido no path e enum inválido em query param (ex.: ?status=XYZ). */
@@ -118,34 +132,81 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                                                         HttpStatusCode status,
                                                         WebRequest request) {
         String name = (ex instanceof MethodArgumentTypeMismatchException m) ? m.getName() : ex.getPropertyName();
-        return respond(HttpStatus.BAD_REQUEST, "Valor inválido para o parâmetro '" + name + "'", request, null);
+        return problem(HttpStatus.BAD_REQUEST, ProblemType.INVALID_PARAMETER,
+                "Valor inválido para o parâmetro '" + name + "'", request, null, headers);
     }
 
-    /** Todas as demais exceções do Spring MVC passam por aqui e saem como ApiError. */
+    /**
+     * Todas as demais exceções do Spring MVC passam por aqui. O corpo que o Spring monta é descartado:
+     * o detail dele pode repetir a URI (ex.: "No static resource .../by-key/{cpf}").
+     */
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(Exception ex,
                                                              @Nullable Object body,
                                                              HttpHeaders headers,
                                                              HttpStatusCode statusCode,
                                                              WebRequest request) {
-        HttpStatus status = HttpStatus.valueOf(statusCode.value());
-        if (status.is5xxServerError()) {
+        if (statusCode.is5xxServerError()) {
             log.error("Server error on {}", path(request), ex);
         }
-        ApiError error = ApiError.of(status, defaultMessage(status), path(request), null);
-        return ResponseEntity.status(statusCode).headers(headers).body(error);
+        ProblemType type = typeFor(statusCode);
+        return problem(statusCode, type, defaultDetail(type), request, null, headers);
     }
 
-    // ===== Helpers =====
+    // ===== Montagem do problema =====
 
-    private ResponseEntity<Object> respond(HttpStatus status,
-                                           String message,
+    private ResponseEntity<Object> problem(HttpStatusCode status, ProblemType type, String detail,
+                                           WebRequest request) {
+        return problem(status, type, detail, request, null, HttpHeaders.EMPTY);
+    }
+
+    private ResponseEntity<Object> problem(HttpStatusCode status,
+                                           ProblemType type,
+                                           String detail,
                                            WebRequest request,
-                                           @Nullable List<FieldViolation> violations) {
+                                           @Nullable List<FieldViolation> violations,
+                                           HttpHeaders headers) {
+        String path = path(request);
         if (status.is4xxClientError()) {
-            log.warn("Request rejected: status={}, path={}, reason={}", status.value(), path(request), message);
+            log.warn("Request rejected: status={}, type={}, path={}, reason={}",
+                    status.value(), type, path, detail);
         }
-        return ResponseEntity.status(status).body(ApiError.of(status, message, path(request), violations));
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(type.uri());
+        problem.setTitle(type.title());
+        // Sempre preenchido: se ficasse nulo, o Spring MVC o completaria com a URI original, sem a máscara.
+        problem.setInstance(instance(path));
+        problem.setProperty("timestamp", Instant.now());
+        if (violations != null) {
+            problem.setProperty("violations", violations);
+        }
+
+        return ResponseEntity.status(status)
+                .headers(headers)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .body(problem);
+    }
+
+    private static ProblemType typeFor(HttpStatusCode status) {
+        return switch (status.value()) {
+            case 404 -> ProblemType.RESOURCE_NOT_FOUND;
+            case 405 -> ProblemType.METHOD_NOT_ALLOWED;
+            case 406 -> ProblemType.NOT_ACCEPTABLE;
+            case 415 -> ProblemType.UNSUPPORTED_MEDIA_TYPE;
+            default -> status.is5xxServerError() ? ProblemType.INTERNAL_ERROR : ProblemType.INVALID_REQUEST;
+        };
+    }
+
+    private static String defaultDetail(ProblemType type) {
+        return switch (type) {
+            case RESOURCE_NOT_FOUND -> "O caminho informado não corresponde a nenhum recurso da API";
+            case METHOD_NOT_ALLOWED -> "Método HTTP não suportado para este recurso";
+            case NOT_ACCEPTABLE -> "Formato de resposta não suportado: aceite application/json";
+            case UNSUPPORTED_MEDIA_TYPE -> "Tipo de conteúdo não suportado: use application/json";
+            case INTERNAL_ERROR -> "Erro interno inesperado. Tente novamente mais tarde.";
+            default -> "Requisição inválida";
+        };
     }
 
     private static String unreadableMessage(HttpMessageNotReadableException ex) {
@@ -163,20 +224,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return "Corpo da requisição ausente ou malformado";
     }
 
-    private static String defaultMessage(HttpStatus status) {
-        return switch (status) {
-            case NOT_FOUND -> "Recurso não encontrado";
-            case METHOD_NOT_ALLOWED -> "Método HTTP não suportado para este recurso";
-            case UNSUPPORTED_MEDIA_TYPE -> "Tipo de conteúdo não suportado: use application/json";
-            case NOT_ACCEPTABLE -> "Formato de resposta não suportado";
-            default -> status.is5xxServerError() ? "Erro interno inesperado" : "Requisição inválida";
-        };
-    }
-
-    /** Único ponto de onde o handler lê o path: tanto o log quanto o ApiError recebem a versão mascarada. */
+    /** Único ponto de onde o handler lê o path: tanto o log quanto o instance recebem a versão mascarada. */
+    @Nullable
     private static String path(WebRequest request) {
         return (request instanceof ServletWebRequest servletRequest)
                 ? KEY_VALUE_IN_PATH.matcher(servletRequest.getRequest().getRequestURI()).replaceFirst(MASKED_KEY_VALUE)
                 : null;
+    }
+
+    private static URI instance(@Nullable String maskedPath) {
+        if (maskedPath == null) {
+            return UNKNOWN_INSTANCE;
+        }
+        try {
+            return new URI(maskedPath);
+        } catch (URISyntaxException ex) {
+            return UNKNOWN_INSTANCE;
+        }
     }
 }

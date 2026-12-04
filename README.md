@@ -29,7 +29,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - Consulta por ID e pelo valor da chave
 - Inativação lógica (a chave é mantida para auditoria)
 - Validação por tipo de chave (CPF com dígitos verificadores, e-mail, telefone e chave aleatória gerada pelo servidor)
-- Tratamento global de erros com contrato único de resposta
+- Tratamento global de erros no padrão RFC 9457 (Problem Details), com um tipo documentado para cada problema
 - Documentação interativa via Swagger UI
 
 ## Stack
@@ -157,29 +157,34 @@ O campo `inactivatedAt` só aparece depois que a chave é inativada.
 
 ## Formato de erro
 
-Todos os erros seguem o mesmo contrato:
+Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/rfc/rfc9457) e saem com `Content-Type: application/problem+json`:
 
 ```json
 {
-  "timestamp": "2026-10-12T14:03:21.512Z",
+  "type": "https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api/blob/main/docs/problems.md#validation-error",
+  "title": "Dados inválidos",
   "status": 400,
-  "error": "Bad Request",
-  "message": "Dados inválidos",
-  "path": "/api/v1/pix-keys",
+  "detail": "Um ou mais campos são inválidos. Veja 'violations'.",
+  "instance": "/api/v1/pix-keys",
+  "timestamp": "2026-10-12T14:03:21.512Z",
   "violations": [
     { "field": "keyValue", "message": "CPF inválido: informe 11 dígitos numéricos válidos" }
   ]
 }
 ```
 
-| Status | Quando |
-|---|---|
-| `400` | Validação, JSON malformado, enum ou UUID inválido, `sort` inválido |
-| `404` | Chave ou rota não encontrada |
-| `405` / `415` | Método HTTP ou `Content-Type` não suportado |
-| `409` | Chave duplicada, chave já inativa, conflito de concorrência |
-| `500` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
+- `type` identifica o problema e aponta para a sua documentação em [`docs/problems.md`](docs/problems.md). O cliente deve decidir pelo `type`, e não pelo texto.
+- `title` é fixo por tipo. `detail` explica a ocorrência e nunca repete o valor enviado.
+- `instance` é o caminho da requisição. Em `/by-key/{keyValue}` ele sai mascarado (`/by-key/***`), porque o valor da chave é dado pessoal.
+- `timestamp` e `violations` são extensões. `violations` só aparece em erros de validação.
 
+| Status | `type` | Quando |
+|---|---|---|
+| `400` | `validation-error`, `malformed-request`, `invalid-parameter` | Validação, JSON malformado ou campo desconhecido, enum/UUID/`sort` inválido |
+| `404` | `pix-key-not-found`, `resource-not-found` | Chave ou rota não encontrada |
+| `405` / `415` | `method-not-allowed`, `unsupported-media-type` | Método HTTP ou `Content-Type` não suportado |
+| `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification` | Chave duplicada, chave já inativa, conflito de concorrência |
+| `500` | `internal-error` | Erro inesperado, com mensagem genérica (o detalhe fica só no log) |
 ## Arquitetura
 
 Arquitetura em camadas, com dependências apontando sempre para baixo:
@@ -216,7 +221,7 @@ src/main/java/br/com/pixkeys/
 - **Schema versionado com Flyway.** O Hibernate roda com `ddl-auto: validate`: ele não cria nada, só confere se as entidades batem com as migrations.
 - **Testes contra o banco de produção.** Os testes de repositório e de integração sobem um PostgreSQL com Testcontainers, aplicando as mesmas migrations do ambiente real.
 - **Configuração de produção sem segredos.** O perfil `prod` lê o banco de variáveis de ambiente e desliga Swagger e console H2.
-- **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato.
+- **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato RFC 9457. O campo `instance` é sempre preenchido pelo handler com o caminho mascarado: se ficasse vazio, o Spring o completaria com a URI original, que em `/by-key/` traz o valor da chave.
 - **Paginação com contrato estável** (`VIA_DTO`), e `open-in-view` desligado para não esconder consultas na camada web.
 
 ## Testes
@@ -247,7 +252,6 @@ O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada pu
 
 ## Próximos passos
 
-- Erros no padrão RFC 9457 (Problem Details)
 - Observabilidade: métricas com Micrometer + Prometheus, logs estruturados e correlation id
 - Autenticação e autorização (Spring Security + JWT)
 - `Idempotency-Key` no cadastro

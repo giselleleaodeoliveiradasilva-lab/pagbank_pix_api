@@ -30,6 +30,7 @@ import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -95,7 +96,7 @@ class PixKeyIntegrationTest {
 
         mockMvc.perform(patch(BASE + "/{id}/inactivate", id))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message", containsString("já está inativa")));
+                .andExpect(jsonPath("$.detail", containsString("já está inativa")));
 
         mockMvc.perform(get(BASE).param("status", "INACTIVE"))
                 .andExpect(jsonPath("$.content", hasSize(1)))
@@ -150,7 +151,7 @@ class PixKeyIntegrationTest {
 
         mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(cpfJson(VALID_CPF)))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message", not(containsString(VALID_CPF))));
+                .andExpect(jsonPath("$.detail", not(containsString(VALID_CPF))));
     }
 
     @Test
@@ -242,7 +243,7 @@ class PixKeyIntegrationTest {
     void invalidSortReturnsBadRequest() throws Exception {
         mockMvc.perform(get(BASE).param("sort", "naoExiste,asc"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("naoExiste")));
+                .andExpect(jsonPath("$.detail", containsString("naoExiste")));
     }
 
     @Test
@@ -256,19 +257,21 @@ class PixKeyIntegrationTest {
 
         mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(emailJson))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.path").value(BASE));
+                .andExpect(jsonPath("$.instance").value(BASE));
 
         mockMvc.perform(get(BASE + "/by-key/" + email))
                 .andExpect(status().isOk());
 
         mockMvc.perform(get(BASE + "/by-key/" + OTHER_CPF))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.path").value(BASE + "/by-key/***"))
-                .andExpect(jsonPath("$.message", not(containsString(OTHER_CPF))));
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.title").value("Chave PIX não encontrada"))
+                .andExpect(jsonPath("$.instance").value(BASE + "/by-key/***"))
+                .andExpect(content().string(not(containsString(OTHER_CPF))));
 
         mockMvc.perform(get(URI.create(BASE + "/by-key/%2B5521987654321")))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.path").value(BASE + "/by-key/***"));
+                .andExpect(jsonPath("$.instance").value(BASE + "/by-key/***"));
 
         assertThat(output.getAll())
                 .contains("path=" + BASE + "/by-key/***")
@@ -276,13 +279,13 @@ class PixKeyIntegrationTest {
     }
 
     @Test
-    @DisplayName("404: id inexistente retorna ApiError com o path")
+    @DisplayName("404: id inexistente retorna Problem Details com o instance")
     void unknownIdReturnsNotFound() throws Exception {
         UUID id = UUID.randomUUID();
 
         mockMvc.perform(get(BASE + "/{id}", id))
                 .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.path").value(BASE + "/" + id))
-                .andExpect(jsonPath("$.message", containsString(id.toString())));
+                .andExpect(jsonPath("$.instance").value(BASE + "/" + id))
+                .andExpect(jsonPath("$.detail", containsString(id.toString())));
     }
 }
