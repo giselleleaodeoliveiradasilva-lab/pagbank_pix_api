@@ -55,13 +55,17 @@ public class PixKeyServiceImpl implements PixKeyService {
             }
         }
 
+        // A reserva vem antes da checagem de duplicidade: se outra requisição com a mesma Idempotency-Key gravar a
+        // chave entre a consulta acima e a checagem, esta tem de ser recusada como em processamento, e não como
+        // chave duplicada. Numa duplicidade real, a exceção desfaz a transação e a reserva junto.
+        IdempotencyKey reservation = (idempotencyKey != null) ? idempotency.reserve(idempotencyKey) : null;
+
         String keyValue = resolveKeyValue(request);
 
         if (repository.existsByKeyValue(keyValue)) {
             throw new DuplicatePixKeyException();
         }
 
-        IdempotencyKey reservation = (idempotencyKey != null) ? idempotency.reserve(idempotencyKey) : null;
         PixKey saved = persist(PixKey.create(request.keyType(), keyValue));
         if (reservation != null) {
             reservation.complete(saved.getId());

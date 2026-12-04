@@ -383,20 +383,26 @@ class PixKeyServiceImplTest {
             assertThat(reservation.getPixKeyId()).isEqualTo(result.key().id());
             InOrder order = inOrder(idempotency, repository);
             order.verify(idempotency).reserve(idempotencyKey);
+            order.verify(repository).existsByKeyValue(VALID_CPF);
             order.verify(repository).saveAndFlush(any(PixKey.class));
         }
 
+        /*
+         * Reproduz a corrida vista na CI: a outra requisição com a mesma Idempotency-Key gravou o CPF logo depois da
+         * consulta à Idempotency-Key. Se a checagem de duplicidade viesse antes da reserva, a resposta seria
+         * "chave duplicada"; com a reserva antes, é "em processamento", e o retry recebe o replay.
+         */
         @Test
-        @DisplayName("reserva recusada (requisição concorrente): a chave PIX não é gravada")
-        void concurrentReservationStopsBeforeSaving() {
+        @DisplayName("reserva recusada (requisição concorrente): em processamento, antes da checagem de duplicidade")
+        void concurrentReservationIsRejectedBeforeDuplicateCheck() {
             when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.empty());
-            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
             when(idempotency.reserve(idempotencyKey)).thenThrow(new IdempotencyKeyInProgressException());
 
             assertThatThrownBy(() -> service.create(
                     new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), idempotencyKey))
                     .isInstanceOf(IdempotencyKeyInProgressException.class);
 
+            verify(repository, never()).existsByKeyValue(any());
             verify(repository, never()).saveAndFlush(any());
         }
 
