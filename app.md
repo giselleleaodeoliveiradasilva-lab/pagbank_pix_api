@@ -9,6 +9,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - [Como executar](#como-executar)
 - [Endpoints](#endpoints)
 - [Exemplos de uso](#exemplos-de-uso)
+- [Segurança](#segurança)
 - [Idempotência](#idempotência)
 - [Regras de negócio](#regras-de-negócio)
 - [Formato de erro](#formato-de-erro)
@@ -56,7 +57,8 @@ mvn spring-boot:run
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
 | Health check | http://localhost:8080/actuator/health |
-| Métricas (Prometheus) | http://localhost:8080/actuator/prometheus |
+| Métricas (Prometheus, exige token com `metrics:read`) | http://localhost:8080/actuator/prometheus |
+| Token local (perfil `dev`) | `POST` http://localhost:8080/dev/token |
 
 Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
 
@@ -73,6 +75,8 @@ Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vaz
 Parâmetros de listagem: `status` (`ACTIVE` ou `INACTIVE`), `page`, `size` (máximo 100) e `sort` (padrão: `createdAt,desc`).
 
 ## Exemplos de uso
+
+Todas as chamadas abaixo exigem o header `Authorization: Bearer <token>` (veja [Segurança](#segurança)). Para encurtar, ele foi omitido.
 
 ```bash
 # Criar uma chave CPF
@@ -109,7 +113,33 @@ Exemplo de resposta de uma chave:
 
 O campo `inactivatedAt` só aparece depois que a chave é inativada.
 
-## Idempotência
+## Segurança
+
+A API é um *resource server* OAuth2: toda rota de `/api/v1/pix-keys` exige um token JWT no header `Authorization: Bearer <token>`, validado pela assinatura (HS256), pelo algoritmo e pela data de validade. O acesso é decidido pelos escopos do token:
+
+| Escopo | Libera |
+|---|---|
+| `pix-keys:read` | `GET` em `/api/v1/pix-keys/**` (listar, buscar por ID e por valor) |
+| `pix-keys:write` | `POST` e `PATCH` em `/api/v1/pix-keys/**` (cadastrar e inativar) |
+| `metrics:read` | `/actuator/prometheus` |
+
+- São públicos: `/actuator/health`, `/actuator/info`, o Swagger e o OpenAPI (fora do `prod`) e o console H2 (só no `dev`). Qualquer outra rota exige token, para que nenhuma rota nova nasça pública.
+- Sem token, ou com token inválido, a resposta é `401` `unauthorized`. Com token sem o escopo necessário, `403` `forbidden`. Os dois seguem o formato RFC 9457, com o path mascarado em `/by-key/***`.
+- A chave HMAC vem de `JWT_SECRET` (pelo menos 32 bytes). No `prod` ela é obrigatória: sem ela, a aplicação não sobe. Fora dele, há uma chave padrão só para a máquina local.
+- A API não emite tokens em produção: eles viriam de um provedor de identidade. Para testar localmente, o perfil `dev` tem o `POST /dev/token`:
+
+```bash
+# Token com todos os escopos (validade de 1 hora)
+curl -X POST localhost:8080/dev/token
+
+# Token só de leitura
+curl -X POST localhost:8080/dev/token -H "Content-Type: application/json" -d '{"scopes":["pix-keys:read"]}'
+
+# Usando o token
+curl localhost:8080/api/v1/pix-keys -H "Authorization: Bearer <accessToken>"
+```
+
+No Swagger, gere o token em `POST /dev/token`, clique em **Authorize** e cole o `accessToken`.
 
 Uma falha de rede no meio do `POST` deixa o cliente sem saber se a chave foi criada. Para repetir o pedido com segurança, envie um UUID gerado pelo cliente no header `Idempotency-Key`:
 
@@ -171,6 +201,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 | Status | `type` | Quando |
 |---|---|---|
 | `400` | `validation-error`, `malformed-request`, `invalid-parameter` | Validação, JSON malformado ou campo desconhecido, enum/UUID/`sort`/`Idempotency-Key` inválido |
+| `401` / `403` | `unauthorized`, `forbidden` | Token ausente ou inválido; token sem o escopo necessário |
 | `404` | `pix-key-not-found`, `resource-not-found` | Chave ou rota não encontrada |
 | `405` / `415` | `method-not-allowed`, `unsupported-media-type` | Método HTTP ou `Content-Type` não suportado |
 | `409` | `duplicate-pix-key`, `pix-key-already-inactive`, `concurrent-modification`, `idempotency-key-in-progress` | Chave duplicada, chave já inativa, conflito de concorrência, cadastro com a mesma `Idempotency-Key` em andamento |
@@ -231,6 +262,5 @@ O relatório de cobertura fica em `target/site/jacoco/index.html`.
 
 ## Próximos passos
 
-- Autenticação e autorização (Spring Security + JWT)
 - Vínculo da chave com titular e conta, e limite de chaves por titular
 - Regra de recadastro de chaves inativadas após um período de carência

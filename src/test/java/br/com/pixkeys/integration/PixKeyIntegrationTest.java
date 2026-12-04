@@ -1,6 +1,7 @@
 package br.com.pixkeys.integration;
 
 import br.com.pixkeys.repository.PixKeyRepository;
+import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
 import br.com.pixkeys.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(PostgresContainerConfig.class)
+@Import({PostgresContainerConfig.class, AuthenticatedMockMvcConfig.class})
 @ActiveProfiles("test")
 class PixKeyIntegrationTest {
 

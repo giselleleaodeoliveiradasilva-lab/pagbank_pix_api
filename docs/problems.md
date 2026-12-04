@@ -33,6 +33,16 @@ valor de enum inexistente (o `detail` lista os valores aceitos).
 **400 — Parâmetro inválido.** Um parâmetro de rota ou de consulta tem formato errado: `id` que não é UUID,
 `status` fora de `ACTIVE`/`INACTIVE` ou `sort` por um campo que não existe.
 
+## unauthorized
+
+**401 — Não autenticado.** A requisição não trouxe um token no header `Authorization: Bearer <token>`, ou o token é
+inválido: malformado, vencido ou assinado com outra chave. O header `WWW-Authenticate` indica o esquema `Bearer`.
+
+## forbidden
+
+**403 — Acesso negado.** O token é válido, mas não tem o escopo exigido: `pix-keys:read` para consultar e listar,
+`pix-keys:write` para cadastrar e inativar, e `metrics:read` para `/actuator/prometheus`.
+
 ## pix-key-not-found
 
 **404 — Chave PIX não encontrada.** Não existe chave com o `id` ou o valor informado.

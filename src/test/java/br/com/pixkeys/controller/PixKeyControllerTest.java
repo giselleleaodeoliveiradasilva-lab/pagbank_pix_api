@@ -12,7 +12,10 @@ import br.com.pixkeys.exception.IdempotencyKeyReusedException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.service.CreatePixKeyResult;
+import br.com.pixkeys.security.ProblemSecurityHandler;
+import br.com.pixkeys.security.SecurityConfig;
 import br.com.pixkeys.service.PixKeyService;
+import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -25,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Import;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -60,6 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PixKeyController.class)
+@Import({SecurityConfig.class, ProblemSecurityHandler.class, AuthenticatedMockMvcConfig.class})
 @ExtendWith(OutputCaptureExtension.class)
 class PixKeyControllerTest {
 

@@ -1,6 +1,6 @@
 # Ambiente local completo: docker compose up --build
 # As credenciais abaixo são só para a máquina local. Para trocá-las, crie um .env (ignorado pelo git)
-# com POSTGRES_USER e POSTGRES_PASSWORD.
+# com POSTGRES_USER, POSTGRES_PASSWORD e JWT_SECRET.
 
 services:
   db:
@@ -28,6 +28,8 @@ services:
       DB_URL: jdbc:postgresql://db:5432/pixdb
       DB_USERNAME: ${POSTGRES_USER:-pix}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-pix-local}
+      # Chave dos tokens JWT (pelo menos 32 bytes). Só para a máquina local: em produção, use um segredo real.
+      JWT_SECRET: ${JWT_SECRET:-compose-local-only-secret-change-me-0123456789}
     ports:
       - "8080:8080"
     healthcheck:
