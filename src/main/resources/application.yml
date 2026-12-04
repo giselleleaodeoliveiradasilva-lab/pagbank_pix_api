@@ -1,0 +1,73 @@
+# Perfis: nenhum fica ativo por padrão. O console H2 só liga no perfil dev:
+#   ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+
+spring:
+  application:
+    name: pix-key-api
+
+  # Banco H2 em memória
+  datasource:
+    url: "jdbc:h2:mem:pixdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE"
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      # O schema é do Flyway (db/migration). O Hibernate só confere se as entidades batem com ele.
+      ddl-auto: validate
+    open-in-view: false
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
+
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      fail-on-unknown-properties: true
+    serialization:
+      write-dates-as-timestamps: false
+
+  # Paginação configurada aqui, e não com @EnableSpringDataWebSupport: a anotação desliga a autoconfiguração
+  # do Boot e faz as propriedades spring.data.web.* serem ignoradas (o max-page-size deixava passar size=1000).
+  # VIA_DTO: JSON estável (content + page) em vez de serializar o PageImpl.
+  data:
+    web:
+      pageable:
+        serialization-mode: via-dto
+        max-page-size: 100
+        default-page-size: 10
+
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+
+logging:
+  level:
+    root: INFO
+    br.com.pixkeys: DEBUG
+    org.hibernate.SQL: WARN
+    # Repassa ao log a mensagem do banco, que na violação da constraint única traz o valor da chave
+    # (CPF, e-mail, telefone). A exceção continua subindo e é tratada no service e no GlobalExceptionHandler.
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: "OFF"

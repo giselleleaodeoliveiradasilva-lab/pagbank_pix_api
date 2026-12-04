@@ -1,6 +1,7 @@
 package br.com.pixkeys.integration;
 
 import br.com.pixkeys.repository.PixKeyRepository;
+import br.com.pixkeys.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -11,6 +12,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
@@ -33,10 +35,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Sobe a aplicação inteira (controller → service → JPA → H2), sem mocks.
+ * Sobe a aplicação inteira (controller → service → JPA → PostgreSQL via Testcontainers), sem mocks.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(PostgresContainerConfig.class)
 @ActiveProfiles("test")
 class PixKeyIntegrationTest {
 

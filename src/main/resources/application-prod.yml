@@ -1,0 +1,28 @@
+# Perfil de produção: ./mvnw spring-boot:run -Dspring-boot.run.profiles=prod
+# As credenciais vêm só do ambiente e não têm valor padrão: sem elas a aplicação não sobe.
+#   DB_URL       ex.: jdbc:postgresql://localhost:5432/pixdb
+#   DB_USERNAME
+#   DB_PASSWORD
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  h2:
+    console:
+      enabled: false
+
+# A documentação interativa fica só fora de produção: em prod ela expõe o contrato inteiro sem autenticação.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+# O base liga DEBUG no pacote da aplicação para o desenvolvimento; em produção, só INFO.
+logging:
+  level:
+    br.com.pixkeys: INFO

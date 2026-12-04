@@ -1,0 +1,3 @@
+# Scripts do Maven Wrapper: o mvnw roda em Linux (CI e Docker) e quebra com CRLF.
+mvnw text eol=lf
+*.cmd text eol=crlf

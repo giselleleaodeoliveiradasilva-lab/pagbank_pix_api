@@ -1,6 +1,11 @@
 # PIX Key API
 
-API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleatória), construída com **Java 21** e **Spring Boot 3**, com foco em código limpo, regras de negócio explícitas e uma suíte de testes em três níveis.
+[![CI](https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api/actions/workflows/ci.yml)
+![Cobertura mínima](https://img.shields.io/badge/cobertura%20m%C3%ADnima-80%25%20%28gate%20JaCoCo%29-brightgreen)
+![Java 21](https://img.shields.io/badge/Java-21-orange)
+![Spring Boot 3.5](https://img.shields.io/badge/Spring%20Boot-3.5-6DB33F)
+
+API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleatória), construída com **Java 21** e **Spring Boot 3**, com foco em código limpo, regras de negócio explícitas e uma suíte de testes em vários níveis, incluindo integração contra PostgreSQL real.
 
 ## Sumário
 
@@ -14,6 +19,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - [Arquitetura](#arquitetura)
 - [Decisões técnicas](#decisões-técnicas)
 - [Testes](#testes)
+- [Integração contínua](#integração-contínua)
 - [Próximos passos](#próximos-passos)
 
 ## Funcionalidades
@@ -32,30 +38,60 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 |---|---|
 | Linguagem | Java 21 |
 | Framework | Spring Boot 3.5.x (Web, Data JPA, Validation, Actuator) |
-| Banco | H2 em memória |
+| Banco | PostgreSQL 17 em produção; H2 em memória para desenvolvimento local |
+| Migrations | Flyway (`db/migration`), com o Hibernate só validando o schema |
 | Documentação | springdoc-openapi (Swagger UI) |
-| Testes | JUnit 5, Mockito, AssertJ, MockMvc |
-| Cobertura | JaCoCo, com gate mínimo de 80% de linhas no `mvn verify` |
-| Build | Maven |
+| Testes | JUnit 5, Mockito, AssertJ, MockMvc, Testcontainers (PostgreSQL) |
+| Cobertura | JaCoCo, com gate mínimo de 80% de linhas no `./mvnw verify` |
+| Build | Maven (wrapper incluído) |
+| Entrega | Dockerfile multi-stage, Docker Compose e GitHub Actions |
 
 ## Como executar
-
-**Pré-requisitos:** JDK 21 e Maven 3.9+.
 
 ```bash
 git clone https://github.com/giselleleaodeoliveiradasilva-lab/pagbank_pix_api.git
 cd pagbank_pix_api
-mvn spring-boot:run
+```
+
+### Com Docker (API + PostgreSQL)
+
+**Pré-requisito:** Docker com Compose.
+
+```bash
+docker compose up --build
+```
+
+Sobe a API no perfil `prod` e um PostgreSQL 17. O Flyway cria o schema na primeira subida, e os dados ficam no volume `pix-db-data` (`docker compose down -v` apaga tudo). As credenciais do banco são só para a máquina local; para trocá-las, crie um `.env` (ignorado pelo git) com `POSTGRES_USER` e `POSTGRES_PASSWORD`.
+
+No perfil `prod`, o Swagger UI e o console H2 ficam desligados.
+
+### Localmente, com H2
+
+**Pré-requisito:** JDK 21. O Maven Wrapper (`./mvnw`, ou `mvnw.cmd` no Windows) baixa o Maven sozinho.
+
+```bash
+./mvnw spring-boot:run                                   # H2 em memória
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev    # H2 + console web
 ```
 
 | Recurso | URL |
 |---|---|
 | API | http://localhost:8080/api/v1/pix-keys |
-| Swagger UI | http://localhost:8080/swagger-ui.html |
+| Swagger UI (fora do `prod`) | http://localhost:8080/swagger-ui.html |
 | Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
 | Health check | http://localhost:8080/actuator/health |
 
 Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
+
+### Perfis
+
+| Perfil | Banco | Swagger UI | Console H2 | Log da aplicação |
+|---|---|---|---|---|
+| nenhum | H2 em memória | sim | não | `DEBUG` |
+| `dev` | H2 em memória | sim | sim | `DEBUG` |
+| `prod` | PostgreSQL via `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` | não | não | `INFO` |
+
+O perfil `prod` não tem credenciais padrão: sem as três variáveis, a aplicação não sobe.
 
 ## Endpoints
 
@@ -176,15 +212,20 @@ src/main/java/br/com/pixkeys/
 - **Unicidade em duas camadas.** O Service checa antes para dar uma resposta rápida e clara, e a constraint única do banco cobre a condição de corrida entre requisições simultâneas.
 - **Concorrência otimista (`@Version`).** Duas inativações simultâneas não se sobrescrevem silenciosamente, e a segunda recebe `409`.
 - **Normalização única** (minúsculas e trim) usada no cadastro e na consulta, de modo que `Ana@X.com` e `ana@x.com` são a mesma chave.
-- **Sem dado pessoal em log ou mensagem de erro.** Só `id` e tipo são logados, e o `toString()` da entidade omite o valor da chave.
+- **Sem dado pessoal em log ou mensagem de erro.** Só `id` e tipo são logados, e o `toString()` da entidade omite o valor da chave. O log do Hibernate que repassaria a mensagem do banco numa violação de unicidade (com o valor duplicado) fica desligado.
+- **Schema versionado com Flyway.** O Hibernate roda com `ddl-auto: validate`: ele não cria nada, só confere se as entidades batem com as migrations.
+- **Testes contra o banco de produção.** Os testes de repositório e de integração sobem um PostgreSQL com Testcontainers, aplicando as mesmas migrations do ambiente real.
+- **Configuração de produção sem segredos.** O perfil `prod` lê o banco de variáveis de ambiente e desliga Swagger e console H2.
 - **Erros previsíveis.** O handler global estende `ResponseEntityExceptionHandler`, então até os erros do próprio Spring MVC (404 de rota, 405, 415) saem no mesmo formato.
 - **Paginação com contrato estável** (`VIA_DTO`), e `open-in-view` desligado para não esconder consultas na camada web.
 
 ## Testes
 
+**Pré-requisitos:** JDK 21 e Docker rodando (os testes de repositório e integração sobem um PostgreSQL com Testcontainers).
+
 ```bash
-mvn test      # todos os testes
-mvn verify    # testes + relatório de cobertura + gate de 80%
+./mvnw test      # todos os testes
+./mvnw verify    # testes + relatório de cobertura + gate de 80%
 ```
 
 O relatório de cobertura fica em `target/site/jacoco/index.html`.
@@ -192,16 +233,23 @@ O relatório de cobertura fica em `target/site/jacoco/index.html`.
 | Nível | Ferramenta | O que cobre |
 |---|---|---|
 | Unitário | JUnit 5 + Mockito | Entidade, validadores (CPF, e-mail, telefone, fronteira de 77 caracteres), mapper e Service (normalização, duplicidade, corrida, inativação) |
-| Repositório | `@DataJpaTest` | Constraint única, imutabilidade do `keyValue`, `@Version` e consultas derivadas |
+| Repositório | `@DataJpaTest` + PostgreSQL (Testcontainers) | Constraint única (sem vazar o valor no log), imutabilidade do `keyValue`, `@Version` e consultas derivadas |
 | Web | `@WebMvcTest` | Cada resposta do `GlobalExceptionHandler`, header `Location` e formato de paginação |
-| Integração | `@SpringBootTest` + MockMvc | Fluxo completo, normalização de e-mail, `+` no telefone, limites de paginação e `sort` inválido |
+| Integração | `@SpringBootTest` + MockMvc + PostgreSQL (Testcontainers) | Fluxo completo, normalização de e-mail, `+` no telefone, limites de paginação e `sort` inválido |
+| Configuração | `@SpringBootTest` por perfil | Actuator, OpenAPI, perfil `dev` com console H2 e perfil `prod` com PostgreSQL vindo das variáveis de ambiente, sem Swagger e com log em `INFO` |
+
+## Integração contínua
+
+O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada push na `main` e em todo pull request:
+
+- **Build, testes e cobertura:** `./mvnw verify` com JDK 21, incluindo os testes com Testcontainers e o gate de 80% do JaCoCo. A cobertura de linhas aparece no resumo da execução, e o relatório HTML fica disponível como artefato.
+- **Imagem Docker:** `docker build` do Dockerfile, para garantir que a imagem continua montando.
 
 ## Próximos passos
 
+- Erros no padrão RFC 9457 (Problem Details)
+- Observabilidade: métricas com Micrometer + Prometheus, logs estruturados e correlation id
 - Autenticação e autorização (Spring Security + JWT)
-- Migrations com Flyway e PostgreSQL no lugar do H2
+- `Idempotency-Key` no cadastro
 - Vínculo da chave com titular e conta, e limite de chaves por titular
 - Regra de recadastro de chaves inativadas após um período de carência
-- Dockerfile, `docker-compose` e pipeline de CI (build, testes e cobertura)
-- Testes de integração com Testcontainers
-- Observabilidade: métricas com Micrometer e logs estruturados com correlation id
