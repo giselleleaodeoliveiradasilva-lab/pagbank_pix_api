@@ -9,7 +9,9 @@ import br.com.pixkeys.exception.DuplicatePixKeyException;
 import br.com.pixkeys.exception.PixKeyAlreadyInactiveException;
 import br.com.pixkeys.exception.PixKeyNotFoundException;
 import br.com.pixkeys.mapper.PixKeyMapper;
+import br.com.pixkeys.observability.PixKeyMetrics;
 import br.com.pixkeys.repository.PixKeyRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -52,10 +54,68 @@ class PixKeyServiceImplTest {
 
     private PixKeyServiceImpl service;
 
+    private SimpleMeterRegistry meterRegistry;
+
     @BeforeEach
     void setUp() {
-        // Mapper real: é uma classe pura e barata, então mockar só esconderia bugs de integração.
-        service = new PixKeyServiceImpl(repository, new PixKeyMapper());
+        // Mapper e métricas reais: são classes puras e baratas, então mockar só esconderia bugs de integração.
+        meterRegistry = new SimpleMeterRegistry();
+        service = new PixKeyServiceImpl(repository, new PixKeyMapper(), new PixKeyMetrics(meterRegistry));
+    }
+
+    private double counter(String name, PixKeyType type) {
+        return meterRegistry.get(name).tag("type", type.name()).counter().count();
+    }
+
+    @Nested
+    @DisplayName("métricas de negócio")
+    class Metrics {
+
+        @Test
+        @DisplayName("cadastro incrementa pix.keys.registrations só no tipo da chave")
+        void creationIncrementsCreatedCounterForType() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF));
+
+            assertThat(counter("pix.keys.registrations", PixKeyType.CPF)).isEqualTo(1.0);
+            assertThat(counter("pix.keys.registrations", PixKeyType.EMAIL)).isZero();
+        }
+
+        @Test
+        @DisplayName("cadastro duplicado não conta como criado")
+        void duplicateDoesNotIncrementCreatedCounter() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(true);
+
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF)))
+                    .isInstanceOf(DuplicatePixKeyException.class);
+
+            assertThat(counter("pix.keys.registrations", PixKeyType.CPF)).isZero();
+        }
+
+        @Test
+        @DisplayName("inativação incrementa pix.keys.inactivations no tipo da chave; repetir não conta de novo")
+        void inactivationIncrementsInactivatedCounterOnce() {
+            PixKey key = persistedKey(PixKeyType.PHONE, "+5521987654321");
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            service.inactivate(key.getId());
+            assertThatThrownBy(() -> service.inactivate(key.getId()))
+                    .isInstanceOf(PixKeyAlreadyInactiveException.class);
+
+            assertThat(counter("pix.keys.inactivations", PixKeyType.PHONE)).isEqualTo(1.0);
+        }
+
+        @Test
+        @DisplayName("todos os tipos são registrados zerados desde o início, e o valor da chave nunca vira tag")
+        void countersExistForEveryTypeWithOnlyTypeTag() {
+            assertThat(meterRegistry.find("pix.keys.registrations").counters()).hasSize(PixKeyType.values().length);
+            assertThat(meterRegistry.getMeters())
+                    .allSatisfy(meter -> assertThat(meter.getId().getTags())
+                            .extracting(tag -> tag.getKey())
+                            .containsOnly("type"));
+        }
     }
 
     private void stubSaveAndFlushAssigningId() {

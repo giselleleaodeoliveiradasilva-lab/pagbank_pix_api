@@ -1,9 +1,11 @@
 package br.com.pixkeys.exception;
 
+import br.com.pixkeys.observability.CorrelationIdFilter;
 import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.data.mapping.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
@@ -178,6 +180,10 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         // Sempre preenchido: se ficasse nulo, o Spring MVC o completaria com a URI original, sem a máscara.
         problem.setInstance(instance(path));
         problem.setProperty("timestamp", Instant.now());
+        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
+        if (correlationId != null) {
+            problem.setProperty("correlationId", correlationId);
+        }
         if (violations != null) {
             problem.setProperty("violations", violations);
         }

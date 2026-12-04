@@ -25,6 +25,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - Validação por tipo de chave (CPF com dígitos verificadores, e-mail, telefone e chave aleatória gerada pelo servidor)
 - Tratamento global de erros no padrão RFC 9457 (Problem Details), com um tipo documentado para cada problema
 - Documentação interativa via Swagger UI
+- Observabilidade: métricas no formato Prometheus, correlation id por requisição e logs em JSON em produção
 
 ## Stack
 
@@ -54,6 +55,7 @@ mvn spring-boot:run
 | Swagger UI | http://localhost:8080/swagger-ui.html |
 | Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
 | Health check | http://localhost:8080/actuator/health |
+| Métricas (Prometheus) | http://localhost:8080/actuator/prometheus |
 
 Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
 
@@ -131,6 +133,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
   "detail": "Um ou mais campos são inválidos. Veja 'violations'.",
   "instance": "/api/v1/pix-keys",
   "timestamp": "2026-10-12T14:03:21.512Z",
+  "correlationId": "9b2f4c1e-7d3a-4e8b-a1c5-2f6d8e0b4a77",
   "violations": [
     { "field": "keyValue", "message": "CPF inválido: informe 11 dígitos numéricos válidos" }
   ]
@@ -140,7 +143,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 - `type` identifica o problema e aponta para a sua documentação em [`docs/problems.md`](docs/problems.md). O cliente deve decidir pelo `type`, e não pelo texto.
 - `title` é fixo por tipo. `detail` explica a ocorrência e nunca repete o valor enviado.
 - `instance` é o caminho da requisição. Em `/by-key/{keyValue}` ele sai mascarado (`/by-key/***`), porque o valor da chave é dado pessoal.
-- `timestamp` e `violations` são extensões. `violations` só aparece em erros de validação.
+- `timestamp`, `correlationId` e `violations` são extensões. `correlationId` é o mesmo valor do header `X-Correlation-Id` da resposta, e `violations` só aparece em erros de validação.
 
 | Status | `type` | Quando |
 |---|---|---|
@@ -204,9 +207,6 @@ O relatório de cobertura fica em `target/site/jacoco/index.html`.
 ## Próximos passos
 
 - Autenticação e autorização (Spring Security + JWT)
-- Migrations com Flyway e PostgreSQL no lugar do H2
+- `Idempotency-Key` no cadastro
 - Vínculo da chave com titular e conta, e limite de chaves por titular
 - Regra de recadastro de chaves inativadas após um período de carência
-- Dockerfile, `docker-compose` e pipeline de CI (build, testes e cobertura)
-- Testes de integração com Testcontainers
-- Observabilidade: métricas com Micrometer e logs estruturados com correlation id

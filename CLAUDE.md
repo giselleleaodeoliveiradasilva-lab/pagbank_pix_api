@@ -126,7 +126,8 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
 - [x] Dockerfile multi-stage e `docker-compose.yml`
 - [x] GitHub Actions (build, testes, cobertura, `docker build`) e badges
 - [x] Erros no padrão RFC 9457: um `ProblemType` por problema, documentado em `docs/problems.md`
-- [ ] Observabilidade: Micrometer + Prometheus, logs JSON e correlation id
+- [x] Observabilidade: Micrometer + Prometheus (`/actuator/prometheus`, métricas `pix.keys.*` em `PixKeyMetrics`),
+  logs JSON (ECS) no `prod` e correlation id via MDC (`CorrelationIdFilter`, header `X-Correlation-Id`)
 
 ### Fase 8 — Evolução de domínio (extras)
 - `Idempotency-Key` no `POST`
@@ -163,7 +164,8 @@ pix-key-api/
     │   │   ├── dto/              CreatePixKeyRequest, PixKeyResponse
     │   │   ├── mapper/           PixKeyMapper
     │   │   ├── validation/       @ValidPixKey, PixKeyValidator, CpfValidator, KeyNormalizer
-    │   │   └── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, FieldViolation
+    │   │   ├── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, FieldViolation
+    │   │   └── observability/    CorrelationIdFilter, PixKeyMetrics
     │   └── resources/
     │       ├── application.yml
     │       ├── application-dev.yml
@@ -221,6 +223,7 @@ docker compose up --build
 | Swagger UI (desligado no `prod`) | http://localhost:8080/swagger-ui.html |
 | Console H2 (dev) | http://localhost:8080/h2-console — JDBC `jdbc:h2:mem:pixdb`, usuário `sa`, senha vazia |
 | Health | http://localhost:8080/actuator/health |
+| Métricas | http://localhost:8080/actuator/prometheus |
 
 ---
 
@@ -266,6 +269,12 @@ docker compose up --build
   - Todo `ProblemDetail` precisa sair com `instance` preenchido com o path mascarado. Se ficar nulo, o
     Spring MVC o completa com a URI original, com o valor da chave. Pelo mesmo motivo, o `detail` que o
     Spring monta para as exceções dele é descartado (o de rota inexistente repete a URI).
+- Métricas nunca levam o valor da chave como tag (dado pessoal e cardinalidade). As métricas HTTP usam o
+  template da rota, não a URI real.
+- O correlation id só aceita UUID no header `X-Correlation-Id`: valor livre permitiria gravar dado pessoal ou
+  linhas falsas no log.
+- Testes que leem o formato do log (texto x JSON) não funcionam na suíte: o Logback é inicializado uma vez por
+  JVM. Verifique a configuração no teste e o formato real rodando a imagem.
 - O `SqlExceptionHelper` do Hibernate fica em `OFF`: ele logava a mensagem do banco, que traz o valor
   duplicado na violação da constraint única.
 

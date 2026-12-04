@@ -14,6 +14,7 @@ texto para pessoas e pode mudar.
 | `detail` | Explicação desta ocorrência, em português e sem dados pessoais |
 | `instance` | Caminho da requisição. Em `/by-key/{keyValue}`, o valor vem mascarado como `/by-key/***` |
 | `timestamp` | Extensão: momento do erro, em ISO-8601 (UTC) |
+| `correlationId` | Extensão: id da requisição, igual ao header `X-Correlation-Id`. Informe-o ao pedir suporte |
 | `violations` | Extensão, só em `validation-error`: lista de `{ "field", "message" }` |
 
 ## validation-error

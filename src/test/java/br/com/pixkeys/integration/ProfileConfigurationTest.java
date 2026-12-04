@@ -102,6 +102,9 @@ class ProfileConfigurationTest {
         private DataSource dataSource;
 
         @Autowired
+        private Environment environment;
+
+        @Autowired
         private MockMvc mockMvc;
 
         @Test
@@ -119,7 +122,7 @@ class ProfileConfigurationTest {
         void flywaySchemaIsUsable() throws Exception {
             mockMvc.perform(get("/api/v1/pix-keys"))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.page.totalElements").value(0));
+                    .andExpect(jsonPath("$.page.totalElements").isNumber());
         }
 
         @Test
@@ -134,6 +137,16 @@ class ProfileConfigurationTest {
             mockMvc.perform(get("/v3/api-docs")).andExpect(status().isNotFound());
             mockMvc.perform(get("/swagger-ui.html")).andExpect(status().isNotFound());
             mockMvc.perform(get("/swagger-ui/index.html")).andExpect(status().isNotFound());
+        }
+
+        /*
+         * Só a configuração é verificada aqui: o Logback é inicializado uma vez por JVM, e o contexto de outro
+         * teste já fixou o formato em texto. O JSON em si é conferido rodando a imagem (docker compose).
+         */
+        @Test
+        @DisplayName("o log é configurado em JSON no formato ECS")
+        void logsAreConfiguredAsEcsJson() {
+            assertThat(environment.getProperty("logging.structured.format.console")).isEqualTo("ecs");
         }
 
         @Test

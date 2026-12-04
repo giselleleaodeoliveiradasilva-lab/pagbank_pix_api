@@ -23,6 +23,11 @@ springdoc:
     enabled: false
 
 # O base liga DEBUG no pacote da aplicação para o desenvolvimento; em produção, só INFO.
+# Em produção o log sai em JSON no formato ECS (Elastic Common Schema), uma linha por evento, pronto para
+# coletores como Elastic, Loki ou CloudWatch. O correlationId do MDC entra como campo próprio.
 logging:
+  structured:
+    format:
+      console: ecs
   level:
     br.com.pixkeys: INFO

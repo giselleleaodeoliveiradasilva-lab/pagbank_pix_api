@@ -51,10 +51,13 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: never
+  metrics:
+    tags:
+      application: ${spring.application.name}
 
 springdoc:
   api-docs:
@@ -64,6 +67,10 @@ springdoc:
     operations-sorter: method
 
 logging:
+  # Correlation id de cada requisição (CorrelationIdFilter) nas linhas de log em texto; fora de uma
+  # requisição (ex.: inicialização), o "[] " vazio é removido.
+  pattern:
+    correlation: "%replace([%X{correlationId:-}] ){'\\[\\] ',''}"
   level:
     root: INFO
     br.com.pixkeys: DEBUG

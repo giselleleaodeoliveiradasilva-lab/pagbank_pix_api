@@ -20,6 +20,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - [Decisões técnicas](#decisões-técnicas)
 - [Testes](#testes)
 - [Integração contínua](#integração-contínua)
+- [Observabilidade](#observabilidade)
 - [Próximos passos](#próximos-passos)
 
 ## Funcionalidades
@@ -31,6 +32,7 @@ API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave aleató
 - Validação por tipo de chave (CPF com dígitos verificadores, e-mail, telefone e chave aleatória gerada pelo servidor)
 - Tratamento global de erros no padrão RFC 9457 (Problem Details), com um tipo documentado para cada problema
 - Documentação interativa via Swagger UI
+- Observabilidade: métricas no formato Prometheus, correlation id por requisição e logs em JSON em produção
 
 ## Stack
 
@@ -80,6 +82,7 @@ No perfil `prod`, o Swagger UI e o console H2 ficam desligados.
 | Swagger UI (fora do `prod`) | http://localhost:8080/swagger-ui.html |
 | Console H2 (perfil `dev`) | http://localhost:8080/h2-console |
 | Health check | http://localhost:8080/actuator/health |
+| Métricas (Prometheus) | http://localhost:8080/actuator/prometheus |
 
 Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vazia. Os dados vivem em memória e são perdidos ao reiniciar a aplicação.
 
@@ -87,9 +90,9 @@ Para o console H2, use a JDBC URL `jdbc:h2:mem:pixdb`, usuário `sa` e senha vaz
 
 | Perfil | Banco | Swagger UI | Console H2 | Log da aplicação |
 |---|---|---|---|---|
-| nenhum | H2 em memória | sim | não | `DEBUG` |
-| `dev` | H2 em memória | sim | sim | `DEBUG` |
-| `prod` | PostgreSQL via `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` | não | não | `INFO` |
+| nenhum | H2 em memória | sim | não | `DEBUG`, em texto |
+| `dev` | H2 em memória | sim | sim | `DEBUG`, em texto |
+| `prod` | PostgreSQL via `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` | não | não | `INFO`, em JSON (ECS) |
 
 O perfil `prod` não tem credenciais padrão: sem as três variáveis, a aplicação não sobe.
 
@@ -167,6 +170,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
   "detail": "Um ou mais campos são inválidos. Veja 'violations'.",
   "instance": "/api/v1/pix-keys",
   "timestamp": "2026-10-12T14:03:21.512Z",
+  "correlationId": "9b2f4c1e-7d3a-4e8b-a1c5-2f6d8e0b4a77",
   "violations": [
     { "field": "keyValue", "message": "CPF inválido: informe 11 dígitos numéricos válidos" }
   ]
@@ -176,7 +180,7 @@ Todos os erros seguem a [RFC 9457 (Problem Details)](https://www.rfc-editor.org/
 - `type` identifica o problema e aponta para a sua documentação em [`docs/problems.md`](docs/problems.md). O cliente deve decidir pelo `type`, e não pelo texto.
 - `title` é fixo por tipo. `detail` explica a ocorrência e nunca repete o valor enviado.
 - `instance` é o caminho da requisição. Em `/by-key/{keyValue}` ele sai mascarado (`/by-key/***`), porque o valor da chave é dado pessoal.
-- `timestamp` e `violations` são extensões. `violations` só aparece em erros de validação.
+- `timestamp`, `correlationId` e `violations` são extensões. `correlationId` é o mesmo valor do header `X-Correlation-Id` da resposta, e `violations` só aparece em erros de validação.
 
 | Status | `type` | Quando |
 |---|---|---|
@@ -250,9 +254,33 @@ O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda a cada pu
 - **Build, testes e cobertura:** `./mvnw verify` com JDK 21, incluindo os testes com Testcontainers e o gate de 80% do JaCoCo. A cobertura de linhas aparece no resumo da execução, e o relatório HTML fica disponível como artefato.
 - **Imagem Docker:** `docker build` do Dockerfile, para garantir que a imagem continua montando.
 
+## Observabilidade
+
+**Correlation id.** Toda requisição recebe um id, devolvido no header `X-Correlation-Id` e no campo `correlationId` dos erros. Se o cliente enviar o header com um UUID, o mesmo id é usado. Qualquer outro valor é descartado e trocado por um UUID novo, para que o header não sirva para gravar dados pessoais ou linhas falsas no log. O id entra no MDC e aparece em todas as linhas de log daquela requisição:
+
+```
+INFO ... [3f6c1c1e-6a52-4f0b-9e57-0d3b5d6f2a11] b.c.pixkeys.service.PixKeyServiceImpl : Pix key created: id=..., type=CPF
+```
+
+**Logs em JSON no perfil `prod`.** Com o suporte nativo do Spring Boot, cada evento sai em uma linha no formato ECS (Elastic Common Schema), com o `correlationId` como campo próprio, pronto para Elastic, Loki ou CloudWatch:
+
+```json
+{"@timestamp":"2026-12-04T03:40:53.125944466Z","log":{"level":"INFO","logger":"br.com.pixkeys.service.PixKeyServiceImpl"},"process":{"pid":1,"thread":{"name":"http-nio-8080-exec-3"}},"service":{"name":"pix-key-api","version":"1.0.0","node":{}},"message":"Pix key created: id=e707dd1c-985d-407f-b673-751159bc97f7, type=EMAIL","correlationId":"fc16cb4c-388c-46e5-b012-c5b8b94f118c","ecs":{"version":"8.11"}}
+```
+
+**Métricas.** `/actuator/prometheus` expõe as métricas do Micrometer com a tag `application`:
+
+| Métrica | Tipo | Tags | O que mede |
+|---|---|---|---|
+| `pix_keys_registrations_total` | contador | `type` | Chaves cadastradas, por tipo |
+| `pix_keys_inactivations_total` | contador | `type` | Chaves inativadas, por tipo |
+| `http_server_requests_seconds` | timer | `method`, `uri`, `status`, `outcome` | Latência e volume por rota |
+| `jvm_*`, `hikaricp_*`, `process_*` | vários | | JVM, pool de conexões e processo |
+
+O valor da chave nunca vira tag. As métricas HTTP usam o template da rota (`/api/v1/pix-keys/by-key/{keyValue}`), e não a URI real, o que também evita uma série por chave consultada.
+
 ## Próximos passos
 
-- Observabilidade: métricas com Micrometer + Prometheus, logs estruturados e correlation id
 - Autenticação e autorização (Spring Security + JWT)
 - `Idempotency-Key` no cadastro
 - Vínculo da chave com titular e conta, e limite de chaves por titular
