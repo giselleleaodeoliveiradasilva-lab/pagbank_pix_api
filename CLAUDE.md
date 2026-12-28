@@ -134,9 +134,11 @@ Cada fase termina com tudo compilando, testes verdes e um commit (ou PR) própri
   agendada; replay com `Idempotent-Replayed: true`, `422` para conteúdo diferente e `409` para pedido concorrente)
 - Titular e conta, limite de chaves por titular e tipo `CNPJ`
 - Recadastro de chave inativada após o período de carência
-- Trilha de auditoria
-- [x] Spring Security + JWT (`security/`: resource server HS256 com `JWT_SECRET`, escopos `pix-keys:read`,
-  `pix-keys:write` e `metrics:read`, 401/403 em RFC 9457, `/actuator/prometheus` protegido, `POST /dev/token` só no `dev`)
+- [x] Trilha de auditoria (`PixKeyAuditService`, tabela `pix_key_audit_events` na V3, eventos `CREATED` e
+  `INACTIVATED` com `sub` do JWT e correlation id na mesma transação, `GET /{id}/audit` com o escopo `pix-keys:audit`)
+- [x] Spring Security + JWT (`security/`: resource server HS256 com `JWT_SECRET`, `sub` obrigatório, escopos
+  `pix-keys:read`, `pix-keys:write`, `pix-keys:audit` e `metrics:read`, 401/403 em RFC 9457, `/actuator/prometheus`
+  protegido, `POST /dev/token` só no `dev`)
 - Rate limiting
 - ArchUnit e PIT
 
@@ -153,7 +155,7 @@ pix-key-api/
 ├── docker-compose.yml            (fase 7)
 ├── .github/workflows/ci.yml      (fase 7)
 ├── docs/problems.md              (fase 7, tipos de problema da RFC 9457)
-├── docs/adr/                     (ADRs 0001-0008, índice em docs/adr/README.md)
+├── docs/adr/                     (ADRs 0001-0009, índice em docs/adr/README.md)
 └── src/
     ├── main/
     │   ├── java/br/com/pixkeys/
@@ -168,13 +170,15 @@ pix-key-api/
     │   │   ├── mapper/           PixKeyMapper
     │   │   ├── validation/       @ValidPixKey, PixKeyValidator, CpfValidator, KeyNormalizer
     │   │   ├── exception/        exceções de domínio, GlobalExceptionHandler, ProblemType, ProblemDetails, FieldViolation
-    │   │   ├── observability/    CorrelationIdFilter, PixKeyMetrics
-    │   │   └── security/         SecurityConfig, Scopes, JwtSecretKey, ProblemSecurityHandler, DevToken* (só dev)
+    │   │   ├── observability/    CorrelationIdFilter, PixKeyMetrics, IdempotencyPurgeMetrics
+    │   │   └── security/         SecurityConfig, Scopes, JwtSecretKey, JwtAuditContext, ProblemSecurityHandler,
+    │   │                         DevToken* (só dev)
     │   └── resources/
     │       ├── application.yml
     │       ├── application-dev.yml
     │       ├── application-prod.yml
-    │       └── db/migration/     V1__create_pix_keys.sql, V2__create_idempotency_keys.sql (Flyway)
+    │       └── db/migration/     V1__create_pix_keys.sql, V2__create_idempotency_keys.sql,
+    │                             V3__create_pix_key_audit_events.sql (Flyway)
     └── test/java/br/com/pixkeys/
         ├── entity/               testes unitários da entidade
         ├── validation/           testes dos validadores
@@ -183,7 +187,8 @@ pix-key-api/
         ├── repository/           @DataJpaTest + PostgreSQL (Testcontainers)
         ├── controller/           @WebMvcTest
         ├── integration/          @SpringBootTest (fluxo completo, configuração e perfis)
-        └── support/              PixKeyTestFactory, PostgresContainerConfig, AuthenticatedMockMvcConfig, TestTokens
+        └── support/              PixKeyTestFactory, PostgresContainerConfig, AuthenticatedMockMvcConfig, TestTokens,
+                                  DatabaseCleanup
 ```
 
 **Dependências entre camadas (sempre para baixo):**

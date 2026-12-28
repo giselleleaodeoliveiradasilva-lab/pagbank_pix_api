@@ -5,6 +5,7 @@ import br.com.pixkeys.repository.IdempotencyKeyRepository;
 import br.com.pixkeys.repository.PixKeyRepository;
 import br.com.pixkeys.service.IdempotencyService;
 import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
+import br.com.pixkeys.support.DatabaseCleanup;
 import br.com.pixkeys.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
@@ -71,8 +72,7 @@ class IdempotencyIntegrationTest {
 
     @BeforeEach
     void cleanDatabase() {
-        idempotencyKeys.deleteAll();
-        pixKeys.deleteAll();
+        DatabaseCleanup.deleteAll(jdbc);
     }
 
     private static String cpfJson(String cpf) {
@@ -171,7 +171,9 @@ class IdempotencyIntegrationTest {
         postWithKey(fresh, cpfJson(OTHER_CPF));
         backdate(expired, Duration.ofHours(25));
 
-        idempotencyService.purgeExpired();
+        int deleted = idempotencyService.purgeExpired();
+
+        assertThat(deleted).isEqualTo(1);
 
         assertThat(idempotencyKeys.existsById(expired)).isFalse();
         assertThat(idempotencyKeys.existsById(fresh)).isTrue();

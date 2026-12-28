@@ -1,8 +1,10 @@
 package br.com.pixkeys.controller;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.entity.PixKey;
+import br.com.pixkeys.enums.PixKeyAuditEventType;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.enums.PixKeyType;
 import br.com.pixkeys.exception.BusinessException;
@@ -432,6 +434,40 @@ class PixKeyControllerTest {
             mockMvc.perform(get(BASE + "/by-key/" + VALID_CPF))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.detail", org.hamcrest.Matchers.not(containsString(VALID_CPF))));
+        }
+    }
+
+    @Nested
+    @DisplayName("GET /api/v1/pix-keys/{id}/audit")
+    class AuditTrail {
+
+        @Test
+        @DisplayName("200 com os eventos da chave, sem o valor da chave")
+        void returnsEvents() throws Exception {
+            UUID id = UUID.randomUUID();
+            UUID correlationId = UUID.randomUUID();
+            when(service.findAuditTrail(id)).thenReturn(List.of(new PixKeyAuditEventResponse(UUID.randomUUID(), id,
+                    PixKeyAuditEventType.CREATED, "operator-42", correlationId, CREATED_AT)));
+
+            mockMvc.perform(get(BASE + "/{id}/audit", id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].pixKeyId").value(id.toString()))
+                    .andExpect(jsonPath("$[0].eventType").value("CREATED"))
+                    .andExpect(jsonPath("$[0].actorSub").value("operator-42"))
+                    .andExpect(jsonPath("$[0].correlationId").value(correlationId.toString()))
+                    .andExpect(jsonPath("$[0].occurredAt").value("2026-10-12T10:00:00Z"))
+                    .andExpect(jsonPath("$[0].keyValue").doesNotExist());
+        }
+
+        @Test
+        @DisplayName("404 pix-key-not-found para chave inexistente")
+        void unknownKey() throws Exception {
+            UUID id = UUID.randomUUID();
+            when(service.findAuditTrail(id)).thenThrow(PixKeyNotFoundException.byId(id));
+
+            mockMvc.perform(get(BASE + "/{id}/audit", id))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "pix-key-not-found"));
         }
     }
 

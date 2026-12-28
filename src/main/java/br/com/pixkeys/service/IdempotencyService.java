@@ -3,11 +3,8 @@ package br.com.pixkeys.service;
 import br.com.pixkeys.entity.IdempotencyKey;
 import br.com.pixkeys.exception.IdempotencyKeyInProgressException;
 import br.com.pixkeys.repository.IdempotencyKeyRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,8 +20,6 @@ import java.util.UUID;
 @Service
 @Transactional
 public class IdempotencyService {
-
-    private static final Logger log = LoggerFactory.getLogger(IdempotencyService.class);
 
     private final IdempotencyKeyRepository repository;
     private final Clock clock;
@@ -68,12 +63,13 @@ public class IdempotencyService {
         }
     }
 
-    @Scheduled(fixedDelayString = "${pixkeys.idempotency.purge-interval:PT1H}",
-            initialDelayString = "${pixkeys.idempotency.purge-interval:PT1H}")
-    public void purgeExpired() {
-        int deleted = repository.deleteCreatedUpTo(clock.instant().minus(ttl));
-        if (deleted > 0) {
-            log.info("Expired idempotency keys purged: count={}", deleted);
-        }
+    /**
+     * Apaga, numa única instrução, os registros vencidos. O agendamento, as métricas e o log ficam no
+     * {@link IdempotencyPurgeJob}, fora desta transação.
+     *
+     * @return quantos registros foram apagados
+     */
+    public int purgeExpired() {
+        return repository.deleteCreatedUpTo(clock.instant().minus(ttl));
     }
 }

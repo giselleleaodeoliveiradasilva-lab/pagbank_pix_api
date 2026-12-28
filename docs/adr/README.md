@@ -14,6 +14,7 @@ ADR.
 | [0006](0006-idempotency-key-no-cadastro.md) | `Idempotency-Key` no cadastro, sem guardar o corpo do pedido | Aceito |
 | [0007](0007-seguranca-jwt-resource-server.md) | Segurança com JWT (OAuth2 Resource Server) e escopos | Aceito |
 | [0008](0008-observabilidade.md) | Observabilidade com Micrometer/Prometheus, correlation id e logs ECS | Aceito |
+| [0009](0009-trilha-de-auditoria-sem-dados-pessoais.md) | Trilha de auditoria append-only, sem dados pessoais | Aceito |
 
 Modelo para um novo ADR: copie um existente, numere em sequência e preencha **Contexto**, **Decisão** e
 **Consequências**.

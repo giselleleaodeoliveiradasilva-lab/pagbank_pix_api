@@ -36,12 +36,14 @@ valor de enum inexistente (o `detail` lista os valores aceitos).
 ## unauthorized
 
 **401 — Não autenticado.** A requisição não trouxe um token no header `Authorization: Bearer <token>`, ou o token é
-inválido: malformado, vencido ou assinado com outra chave. O header `WWW-Authenticate` indica o esquema `Bearer`.
+inválido: malformado, vencido, assinado com outra chave ou sem o claim `sub` (o autor gravado na trilha de
+auditoria). O header `WWW-Authenticate` indica o esquema `Bearer`.
 
 ## forbidden
 
 **403 — Acesso negado.** O token é válido, mas não tem o escopo exigido: `pix-keys:read` para consultar e listar,
-`pix-keys:write` para cadastrar e inativar, e `metrics:read` para `/actuator/prometheus`.
+`pix-keys:write` para cadastrar e inativar, `pix-keys:audit` para a trilha de auditoria (`/{id}/audit`) e
+`metrics:read` para `/actuator/prometheus`.
 
 ## pix-key-not-found
 

@@ -1,7 +1,7 @@
 package br.com.pixkeys.integration;
 
-import br.com.pixkeys.repository.PixKeyRepository;
 import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
+import br.com.pixkeys.support.DatabaseCleanup;
 import br.com.pixkeys.support.PostgresContainerConfig;
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,6 +15,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -53,12 +54,12 @@ class PixKeyIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private PixKeyRepository repository;
+    private JdbcTemplate jdbc;
 
     @BeforeEach
     void cleanDatabase() {
         // Os requests do MockMvc commitam de verdade, então o isolamento é feito aqui.
-        repository.deleteAll();
+        DatabaseCleanup.deleteAll(jdbc);
     }
 
     private String createKey(String json) throws Exception {

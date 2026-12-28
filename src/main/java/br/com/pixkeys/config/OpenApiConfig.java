@@ -21,7 +21,8 @@ public class OpenApiConfig {
                         .version("1.0.0")
                         .description("API REST para gerenciamento de chaves PIX (CPF, e-mail, telefone e chave "
                                 + "aleatória). Todas as rotas exigem um token JWT: leitura com o escopo "
-                                + "pix-keys:read e cadastro/inativação com pix-keys:write. No perfil dev, gere um "
+                                + "pix-keys:read, cadastro/inativação com pix-keys:write e trilha de auditoria com "
+                                + "pix-keys:audit. No perfil dev, gere um "
                                 + "token em POST /dev/token e use o botão Authorize."))
                 .components(new Components().addSecuritySchemes(BEARER_AUTH, new SecurityScheme()
                         .type(SecurityScheme.Type.HTTP)

@@ -25,26 +25,36 @@ public final class TestTokens {
     private TestTokens() {
     }
 
+    /** O {@code sub} de todos os tokens daqui, exceto o {@link #bearerWithoutSubject}. */
+    public static final String SUBJECT = "test-user";
+
     public static String bearer(String... scopes) {
-        return "Bearer " + sign(LOCAL_SECRET, Instant.now().plus(Duration.ofMinutes(5)), scopes);
+        return "Bearer " + sign(LOCAL_SECRET, SUBJECT, Instant.now().plus(Duration.ofMinutes(5)), scopes);
     }
 
     public static String expiredBearer(String... scopes) {
-        return "Bearer " + sign(LOCAL_SECRET, Instant.now().minus(Duration.ofMinutes(5)), scopes);
+        return "Bearer " + sign(LOCAL_SECRET, SUBJECT, Instant.now().minus(Duration.ofMinutes(5)), scopes);
     }
 
     public static String bearerSignedWith(String secret, String... scopes) {
-        return "Bearer " + sign(secret, Instant.now().plus(Duration.ofMinutes(5)), scopes);
+        return "Bearer " + sign(secret, SUBJECT, Instant.now().plus(Duration.ofMinutes(5)), scopes);
     }
 
-    private static String sign(String secret, Instant expiresAt, String... scopes) {
+    /** Token válido em tudo, menos no {@code sub}, que falta: sem ele não há autor para a trilha de auditoria. */
+    public static String bearerWithoutSubject(String... scopes) {
+        return "Bearer " + sign(LOCAL_SECRET, null, Instant.now().plus(Duration.ofMinutes(5)), scopes);
+    }
+
+    private static String sign(String secret, String subject, Instant expiresAt, String... scopes) {
         SecretKey key = new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
-        JwtClaimsSet claims = JwtClaimsSet.builder()
-                .subject("test-user")
+        JwtClaimsSet.Builder builder = JwtClaimsSet.builder()
                 .issuedAt(expiresAt.minus(Duration.ofMinutes(10)))
                 .expiresAt(expiresAt)
-                .claim("scope", String.join(" ", scopes))
-                .build();
+                .claim("scope", String.join(" ", scopes));
+        if (subject != null) {
+            builder.subject(subject);
+        }
+        JwtClaimsSet claims = builder.build();
         return new NimbusJwtEncoder(new ImmutableSecret<>(key))
                 .encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
                 .getTokenValue();

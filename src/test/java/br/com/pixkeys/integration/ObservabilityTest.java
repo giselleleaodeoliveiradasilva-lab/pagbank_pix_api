@@ -2,7 +2,8 @@ package br.com.pixkeys.integration;
 
 import br.com.pixkeys.observability.CorrelationIdFilter;
 import br.com.pixkeys.support.AuthenticatedMockMvcConfig;
-import br.com.pixkeys.repository.PixKeyRepository;
+import br.com.pixkeys.service.IdempotencyPurgeJob;
+import br.com.pixkeys.support.DatabaseCleanup;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -16,6 +17,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
@@ -48,11 +50,22 @@ class ObservabilityTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private PixKeyRepository repository;
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private IdempotencyPurgeJob purgeJob;
 
     @BeforeEach
     void cleanDatabase() {
-        repository.deleteAll();
+        DatabaseCleanup.deleteAll(jdbc);
+    }
+
+    /** Valor de uma série sem tags além de application, ex.: pix_keys_idempotency_purged_total{...} 3.0 */
+    private static double untaggedSample(String scrape, String metric) {
+        Matcher matcher = Pattern.compile("(?m)^" + metric + "\\{application=\"pix-key-api\"} (\\S+)$")
+                .matcher(scrape);
+        assertThat(matcher.find()).as("série %s no /actuator/prometheus", metric).isTrue();
+        return Double.parseDouble(matcher.group(1));
     }
 
     private void createCpfKey() throws Exception {
@@ -93,6 +106,32 @@ class ObservabilityTest {
             assertThat(sample(after, "pix_keys_registrations_total", "EMAIL"))
                     .isEqualTo(sample(before, "pix_keys_registrations_total", "EMAIL"));
             assertThat(after).contains("pix_keys_inactivations_total{application=\"pix-key-api\",type=\"PHONE\"}");
+        }
+
+        @Test
+        @DisplayName("a limpeza de Idempotency-Keys expõe contagem, execuções por resultado e o último sucesso")
+        void exposesIdempotencyPurgeMetrics() throws Exception {
+            String before = scrape();
+            assertThat(before)
+                    .contains("pix_keys_idempotency_purged_total{application=\"pix-key-api\"}")
+                    .contains("pix_keys_idempotency_purge_seconds_count{application=\"pix-key-api\","
+                            + "outcome=\"failure\"}")
+                    .contains("pix_keys_idempotency_purge_last_success_seconds{application=\"pix-key-api\"}");
+
+            purgeJob.run();
+            String after = scrape();
+
+            assertThat(successRuns(after)).isEqualTo(successRuns(before) + 1);
+            assertThat(untaggedSample(after, "pix_keys_idempotency_purge_last_success_seconds")).isPositive();
+            assertThat(untaggedSample(after, "pix_keys_idempotency_purged_total"))
+                    .isGreaterThanOrEqualTo(untaggedSample(before, "pix_keys_idempotency_purged_total"));
+        }
+
+        private double successRuns(String scrape) {
+            Matcher matcher = Pattern.compile("(?m)^pix_keys_idempotency_purge_seconds_count\\{application="
+                    + "\"pix-key-api\",outcome=\"success\"} (\\S+)$").matcher(scrape);
+            assertThat(matcher.find()).isTrue();
+            return Double.parseDouble(matcher.group(1));
         }
 
         @Test

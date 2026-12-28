@@ -2,6 +2,7 @@ package br.com.pixkeys.integration;
 
 import br.com.pixkeys.security.Scopes;
 import br.com.pixkeys.support.TestTokens;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -84,6 +85,16 @@ class SecurityTest {
         }
 
         @Test
+        @DisplayName("token sem sub: 401, porque não haveria autor para a trilha de auditoria")
+        void tokenWithoutSubject() throws Exception {
+            mockMvc.perform(post(BASE).header(HttpHeaders.AUTHORIZATION,
+                                    TestTokens.bearerWithoutSubject(Scopes.PIX_KEYS_WRITE))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"keyType\":\"RANDOM\"}"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "unauthorized"));
+        }
+
+        @Test
         @DisplayName("POST sem token é barrado antes do controller")
         void postWithoutToken() throws Exception {
             mockMvc.perform(post(BASE).contentType(MediaType.APPLICATION_JSON).content(CPF_JSON))
@@ -142,6 +153,31 @@ class SecurityTest {
                     .andExpect(status().isCreated());
             mockMvc.perform(get(BASE).header(HttpHeaders.AUTHORIZATION, token))
                     .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("trilha de auditoria: só pix-keys:audit; o autor gravado é o sub do token assinado")
+        void auditScope() throws Exception {
+            String created = mockMvc.perform(post(BASE)
+                            .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(Scopes.PIX_KEYS_WRITE))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"keyType\":\"RANDOM\"}"))
+                    .andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsString();
+            String id = JsonPath.read(created, "$.id");
+            String audit = TestTokens.bearer(Scopes.PIX_KEYS_AUDIT);
+
+            mockMvc.perform(get(BASE + "/{id}/audit", id)
+                            .header(HttpHeaders.AUTHORIZATION, TestTokens.bearer(Scopes.PIX_KEYS_READ)))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.type").value(PROBLEMS + "forbidden"));
+            mockMvc.perform(get(BASE + "/{id}/audit", id).header(HttpHeaders.AUTHORIZATION, audit))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].eventType").value("CREATED"))
+                    .andExpect(jsonPath("$[0].actorSub").value(TestTokens.SUBJECT));
+            mockMvc.perform(get(BASE + "/{id}", id).header(HttpHeaders.AUTHORIZATION, audit))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get(BASE + "/{id}/audit", id))
+                    .andExpect(status().isUnauthorized());
         }
 
         @Test

@@ -1,9 +1,11 @@
 package br.com.pixkeys.service;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.entity.IdempotencyKey;
 import br.com.pixkeys.entity.PixKey;
+import br.com.pixkeys.enums.PixKeyAuditEventType;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.enums.PixKeyType;
 import br.com.pixkeys.exception.DuplicatePixKeyException;
@@ -44,6 +46,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -57,9 +60,10 @@ class PixKeyServiceImplTest {
     private PixKeyRepository repository;
 
     @Mock
-
     private IdempotencyService idempotency;
 
+    @Mock
+    private PixKeyAuditService audit;
 
     @Captor
     private ArgumentCaptor<PixKey> keyCaptor;
@@ -72,7 +76,8 @@ class PixKeyServiceImplTest {
     void setUp() {
         // Mapper e métricas reais: são classes puras e baratas, então mockar só esconderia bugs de integração.
         meterRegistry = new SimpleMeterRegistry();
-        service = new PixKeyServiceImpl(repository, new PixKeyMapper(), new PixKeyMetrics(meterRegistry), idempotency);
+        service = new PixKeyServiceImpl(repository, new PixKeyMapper(), new PixKeyMetrics(meterRegistry), idempotency,
+                audit);
     }
 
     private double counter(String name, PixKeyType type) {
@@ -358,6 +363,112 @@ class PixKeyServiceImplTest {
 
             assertThatThrownBy(() -> service.inactivate(id))
                     .isInstanceOf(PixKeyNotFoundException.class);
+        }
+    }
+
+    @Nested
+    @DisplayName("trilha de auditoria")
+    class AuditTrail {
+
+        @Test
+        @DisplayName("cadastro grava o evento CREATED depois de a chave ser gravada, com a chave já com id")
+        void creationRecordsCreatedEventAfterPersist() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+
+            PixKeyResponse response = service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null).key();
+
+            InOrder order = inOrder(repository, audit);
+            order.verify(repository).saveAndFlush(any(PixKey.class));
+            order.verify(audit).recordCreated(keyCaptor.capture());
+            assertThat(keyCaptor.getValue().getId()).isEqualTo(response.id());
+        }
+
+        @Test
+        @DisplayName("falha ao gravar o evento: a exceção sobe (e a transação desfaz a chave) e nada é contado")
+        void auditFailurePropagates() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(false);
+            stubSaveAndFlushAssigningId();
+            doThrow(new IllegalStateException("audit down")).when(audit).recordCreated(any());
+
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
+                    .isInstanceOf(IllegalStateException.class);
+
+            assertThat(counter("pix.keys.registrations", PixKeyType.CPF)).isZero();
+        }
+
+        @Test
+        @DisplayName("cadastro duplicado não grava evento")
+        void duplicateRecordsNothing() {
+            when(repository.existsByKeyValue(VALID_CPF)).thenReturn(true);
+
+            assertThatThrownBy(() -> service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), null))
+                    .isInstanceOf(DuplicatePixKeyException.class);
+
+            verifyNoInteractions(audit);
+        }
+
+        @Test
+        @DisplayName("replay da Idempotency-Key não grava evento: nada foi criado")
+        void replayRecordsNothing() {
+            UUID idempotencyKey = UUID.randomUUID();
+            PixKey original = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(idempotency.findPixKeyId(idempotencyKey)).thenReturn(Optional.of(original.getId()));
+            when(repository.findById(original.getId())).thenReturn(Optional.of(original));
+
+            service.create(new CreatePixKeyRequest(PixKeyType.CPF, VALID_CPF), idempotencyKey);
+
+            verifyNoInteractions(audit);
+        }
+
+        @Test
+        @DisplayName("inativação grava o evento INACTIVATED com a chave já inativa")
+        void inactivationRecordsInactivatedEvent() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            service.inactivate(key.getId());
+
+            verify(audit).recordInactivated(keyCaptor.capture());
+            assertThat(keyCaptor.getValue().isActive()).isFalse();
+            assertThat(keyCaptor.getValue().getInactivatedAt()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("inativar chave já inativa não grava evento")
+        void alreadyInactiveRecordsNothing() {
+            PixKey key = persistedKey(PixKeyType.CPF, VALID_CPF);
+            key.inactivate();
+            when(repository.findById(key.getId())).thenReturn(Optional.of(key));
+
+            assertThatThrownBy(() -> service.inactivate(key.getId()))
+                    .isInstanceOf(PixKeyAlreadyInactiveException.class);
+
+            verifyNoInteractions(audit);
+        }
+
+        @Test
+        @DisplayName("consulta da trilha: devolve os eventos da chave")
+        void findAuditTrailDelegates() {
+            UUID id = UUID.randomUUID();
+            PixKeyAuditEventResponse event = new PixKeyAuditEventResponse(UUID.randomUUID(), id,
+                    PixKeyAuditEventType.CREATED, "user", UUID.randomUUID(), Instant.now());
+            when(repository.existsById(id)).thenReturn(true);
+            when(audit.findTrail(id)).thenReturn(List.of(event));
+
+            assertThat(service.findAuditTrail(id)).containsExactly(event);
+        }
+
+        @Test
+        @DisplayName("consulta da trilha de chave inexistente: PixKeyNotFoundException, sem consultar a trilha")
+        void findAuditTrailOfUnknownKey() {
+            UUID id = UUID.randomUUID();
+            when(repository.existsById(id)).thenReturn(false);
+
+            assertThatThrownBy(() -> service.findAuditTrail(id))
+                    .isInstanceOf(PixKeyNotFoundException.class)
+                    .hasMessageContaining(id.toString());
+            verifyNoInteractions(audit);
         }
     }
 

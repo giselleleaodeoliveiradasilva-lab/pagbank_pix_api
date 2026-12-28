@@ -1,6 +1,7 @@
 package br.com.pixkeys.service;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.entity.IdempotencyKey;
 import br.com.pixkeys.entity.PixKey;
@@ -21,6 +22,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -34,15 +36,18 @@ public class PixKeyServiceImpl implements PixKeyService {
     private final PixKeyMapper mapper;
     private final PixKeyMetrics metrics;
     private final IdempotencyService idempotency;
+    private final PixKeyAuditService audit;
 
     public PixKeyServiceImpl(PixKeyRepository repository,
                              PixKeyMapper mapper,
                              PixKeyMetrics metrics,
-                             IdempotencyService idempotency) {
+                             IdempotencyService idempotency,
+                             PixKeyAuditService audit) {
         this.repository = repository;
         this.mapper = mapper;
         this.metrics = metrics;
         this.idempotency = idempotency;
+        this.audit = audit;
     }
 
     @Override
@@ -67,6 +72,8 @@ public class PixKeyServiceImpl implements PixKeyService {
         }
 
         PixKey saved = persist(PixKey.create(request.keyType(), keyValue));
+        // Mesma transação: se o evento não for gravado, a chave também não é.
+        audit.recordCreated(saved);
         if (reservation != null) {
             reservation.complete(saved.getId());
         }
@@ -105,9 +112,18 @@ public class PixKeyServiceImpl implements PixKeyService {
         }
 
         pixKey.inactivate();
+        audit.recordInactivated(pixKey);
         log.info("Pix key inactivated: id={}", id);
         metrics.keyInactivated(pixKey.getKeyType());
         return mapper.toResponse(pixKey);
+    }
+
+    @Override
+    public List<PixKeyAuditEventResponse> findAuditTrail(UUID id) {
+        if (!repository.existsById(id)) {
+            throw PixKeyNotFoundException.byId(id);
+        }
+        return audit.findTrail(id);
     }
 
     // ===== Métodos privados =====

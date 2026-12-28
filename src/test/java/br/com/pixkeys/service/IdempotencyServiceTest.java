@@ -107,8 +107,6 @@ class IdempotencyServiceTest {
     void purgeUsesTtl() {
         when(repository.deleteCreatedUpTo(NOW.minus(TTL))).thenReturn(3);
 
-        service.purgeExpired();
-
-        verify(repository).deleteCreatedUpTo(NOW.minus(TTL));
+        assertThat(service.purgeExpired()).isEqualTo(3);
     }
 }

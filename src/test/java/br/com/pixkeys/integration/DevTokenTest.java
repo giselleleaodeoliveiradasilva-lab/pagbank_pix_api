@@ -46,7 +46,7 @@ class DevTokenTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.tokenType").value("Bearer"))
                 .andExpect(jsonPath("$.expiresInSeconds").value(3600))
-                .andExpect(jsonPath("$.scope").value("pix-keys:read pix-keys:write metrics:read"))
+                .andExpect(jsonPath("$.scope").value("pix-keys:read pix-keys:write metrics:read pix-keys:audit"))
                 .andExpect(jsonPath("$.accessToken").isNotEmpty());
     }
 
@@ -74,7 +74,7 @@ class DevTokenTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"scopes\":[\"admin\"]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.violations[0].message").value(
-                        "Escopo desconhecido. Use pix-keys:read, pix-keys:write ou metrics:read"));
+                        "Escopo desconhecido. Use pix-keys:read, pix-keys:write, metrics:read ou pix-keys:audit"));
     }
 
     /*

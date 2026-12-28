@@ -6,8 +6,12 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwtClaimNames;
+import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -25,16 +29,26 @@ public class SecurityConfig {
 
     private static final String API = "/api/v1/pix-keys/**";
     private static final String API_ROOT = "/api/v1/pix-keys";
+    private static final String AUDIT = "/api/v1/pix-keys/*/audit";
 
     @Bean
     public SecretKey jwtSecretKey(@Value("${pixkeys.security.jwt.secret}") String secret) {
         return JwtSecretKey.from(secret);
     }
 
-    /** Valida assinatura, algoritmo e validade (exp/nbf). */
+    /**
+     * Valida assinatura, algoritmo e validade (exp/nbf), e exige o {@code sub}: ele é o autor gravado na trilha de
+     * auditoria, então um token sem ele é recusado com 401 na entrada, e não com 500 no meio da operação.
+     */
     @Bean
     public JwtDecoder jwtDecoder(SecretKey jwtSecretKey) {
-        return NimbusJwtDecoder.withSecretKey(jwtSecretKey).macAlgorithm(MacAlgorithm.HS256).build();
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSecretKey)
+                .macAlgorithm(MacAlgorithm.HS256)
+                .build();
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                JwtValidators.createDefault(),
+                new JwtClaimValidator<String>(JwtClaimNames.SUB, sub -> sub != null && !sub.isBlank())));
+        return decoder;
     }
 
     @Bean
@@ -64,6 +78,9 @@ public class SecurityConfig {
                                 path.matcher("/error")).permitAll()
                         .requestMatchers(path.matcher("/actuator/prometheus"))
                         .hasAuthority(authority(Scopes.METRICS_READ))
+                        // Antes da regra geral de GET, que liberaria a trilha para o pix-keys:read.
+                        .requestMatchers(path.matcher(HttpMethod.GET, AUDIT))
+                        .hasAuthority(authority(Scopes.PIX_KEYS_AUDIT))
                         .requestMatchers(path.matcher(HttpMethod.GET, API_ROOT), path.matcher(HttpMethod.GET, API))
                         .hasAuthority(authority(Scopes.PIX_KEYS_READ))
                         .requestMatchers(path.matcher(HttpMethod.POST, API_ROOT), path.matcher(HttpMethod.PATCH, API))
