@@ -1,6 +1,7 @@
 package br.com.pixkeys.controller;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.service.CreatePixKeyResult;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -108,5 +110,16 @@ public class PixKeyController {
     @ApiResponse(responseCode = "409", description = "Chave já está inativa")
     public ResponseEntity<PixKeyResponse> inactivate(@PathVariable UUID id) {
         return ResponseEntity.status(HttpStatus.OK).body(service.inactivate(id));
+    }
+
+    @GetMapping("/{id}/audit")
+    @Operation(summary = "Trilha de auditoria da chave PIX",
+            description = "Eventos CREATED e INACTIVATED em ordem cronológica, com o sub do token que fez a "
+                    + "operação e o correlation id da requisição. Não traz o valor da chave. Exige o escopo "
+                    + "pix-keys:audit.")
+    @ApiResponse(responseCode = "200", description = "Eventos da chave")
+    @ApiResponse(responseCode = "404", description = "Chave não encontrada")
+    public List<PixKeyAuditEventResponse> findAuditTrail(@PathVariable UUID id) {
+        return service.findAuditTrail(id);
     }
 }

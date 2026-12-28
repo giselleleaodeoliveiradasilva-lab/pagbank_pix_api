@@ -12,6 +12,7 @@ import java.util.List;
  */
 public record DevTokenRequest(
         @Schema(example = "[\"pix-keys:read\", \"pix-keys:write\"]")
-        List<@Pattern(regexp = "pix-keys:read|pix-keys:write|metrics:read",
-                message = "Escopo desconhecido. Use pix-keys:read, pix-keys:write ou metrics:read") String> scopes) {
+        List<@Pattern(regexp = "pix-keys:read|pix-keys:write|metrics:read|pix-keys:audit",
+                message = "Escopo desconhecido. Use pix-keys:read, pix-keys:write, metrics:read ou pix-keys:audit")
+                String> scopes) {
 }

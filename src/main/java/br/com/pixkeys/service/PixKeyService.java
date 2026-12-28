@@ -1,11 +1,13 @@
 package br.com.pixkeys.service;
 
 import br.com.pixkeys.dto.request.CreatePixKeyRequest;
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.enums.PixKeyStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface PixKeyService {
@@ -24,4 +26,7 @@ public interface PixKeyService {
     PixKeyResponse findByKeyValue(String keyValue);
 
     PixKeyResponse inactivate(UUID id);
+
+    /** Eventos de auditoria da chave, em ordem cronológica. */
+    List<PixKeyAuditEventResponse> findAuditTrail(UUID id);
 }

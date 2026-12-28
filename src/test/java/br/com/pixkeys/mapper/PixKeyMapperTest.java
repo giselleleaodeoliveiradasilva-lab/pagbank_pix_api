@@ -1,11 +1,18 @@
 package br.com.pixkeys.mapper;
 
+import br.com.pixkeys.dto.response.PixKeyAuditEventResponse;
 import br.com.pixkeys.dto.response.PixKeyResponse;
 import br.com.pixkeys.entity.PixKey;
+import br.com.pixkeys.entity.PixKeyAuditEvent;
+import br.com.pixkeys.enums.PixKeyAuditEventType;
 import br.com.pixkeys.enums.PixKeyStatus;
 import br.com.pixkeys.enums.PixKeyType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Instant;
+import java.util.UUID;
 
 import static br.com.pixkeys.support.PixKeyTestFactory.VALID_CPF;
 import static br.com.pixkeys.support.PixKeyTestFactory.persistedKey;
@@ -28,6 +35,23 @@ class PixKeyMapperTest {
         assertThat(response.status()).isEqualTo(PixKeyStatus.ACTIVE);
         assertThat(response.createdAt()).isEqualTo(key.getCreatedAt());
         assertThat(response.inactivatedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("mapeia todos os campos de um evento de auditoria")
+    void mapsAuditEvent() {
+        UUID pixKeyId = UUID.randomUUID();
+        UUID correlationId = UUID.randomUUID();
+        Instant occurredAt = Instant.parse("2026-12-28T10:00:00Z");
+        PixKeyAuditEvent event = PixKeyAuditEvent.of(pixKeyId, PixKeyAuditEventType.INACTIVATED, "operator-42",
+                correlationId, occurredAt);
+        UUID eventId = UUID.randomUUID();
+        ReflectionTestUtils.setField(event, "id", eventId);
+
+        PixKeyAuditEventResponse response = mapper.toResponse(event);
+
+        assertThat(response).isEqualTo(new PixKeyAuditEventResponse(eventId, pixKeyId,
+                PixKeyAuditEventType.INACTIVATED, "operator-42", correlationId, occurredAt));
     }
 
     @Test
